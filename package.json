@@ -1,7 +1,7 @@
 {
   "name": "kubernetes-operator-audit-skill",
   "version": "1.2.0",
-  "description": "Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. 132 checks across 16 chapters (kubebuilder + security tracks).",
+  "description": "Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. Kubebuilder and security audit tracks.",
   "bin": {
     "kubernetes-operator-audit-skill": "bin/install.js"
   },
@@ -21,6 +21,15 @@
     "audit",
     "security"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nuromirg/kubernetes-operator-audit-skill.git"
+  },
+  "homepage": "https://github.com/nuromirg/kubernetes-operator-audit-skill#readme",
+  "bugs": {
+    "url": "https://github.com/nuromirg/kubernetes-operator-audit-skill/issues"
+  },
+  "author": "Nikita R. (https://github.com/nuromirg)",
   "license": "MIT",
   "engines": {
     "node": ">=18"
