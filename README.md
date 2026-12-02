@@ -1,9 +1,34 @@
 # kubernetes-operator-audit-skill
 
-A Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. More than 100 checks across 16 chapters in two tracks:
+A Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. The checks are split into two tracks.
 
-- Kubebuilder (chapters 1-8, `K01`-`K08`): API/CRD design, reconciler correctness, finalizers, watches, conditions, testing, OLM, webhooks. Sourced from the [Kubebuilder book](https://book.kubebuilder.io/) and the [Operator Framework Book](https://www.oreilly.com/library/view/the-kubernetes-operator/9781803232850/).
-- Security (chapters 9-16, `S01`-`S08` plus `E-01`..`E-11`): external resource lifecycle, blast radius, workload hardening, supply chain, observability, multi-tenancy, upgrade safety, synthesis. Sourced from the [NSA/CISA Kubernetes Hardening Guidance](https://media.defense.gov/2022/Aug/29/2003066362/-1/-1/0/CTR_KUBERNETES_HARDENING_GUIDANCE_1.2_20220829.PDF), the [CNCF Cloud Native Security Whitepaper](https://www.cncf.io/wp-content/uploads/2022/09/CNCF_cloud-native-security-whitepaper-Sep2022.pdf) and [Supply Chain Security Paper](https://github.com/cncf/tag-security/blob/main/community/working-groups/supply-chain-security/supply-chain-security-paper/), the [SLSA v1.0 framework](https://slsa.dev/spec/v1.0/), and the [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/). Full per-check citations are in [`references/sources.md`](references/sources.md).
+Kubebuilder track, the API and reconciler correctness core, from the [Kubebuilder book](https://book.kubebuilder.io/) and the [Operator Framework Book](https://www.oreilly.com/library/view/the-kubernetes-operator/9781803232850/):
+
+| Checks | What it audits | Reference |
+| --- | --- | --- |
+| `K01` | API design and CRD schema | [`references/kb/ch01.md`](references/kb/ch01.md) |
+| `K02` | Reconciler implementation correctness | [`references/kb/ch02.md`](references/kb/ch02.md) |
+| `K03` | Finalizers and ownership lifecycle | [`references/kb/ch03.md`](references/kb/ch03.md) |
+| `K04` | Watches, predicates, and event completeness | [`references/kb/ch04.md`](references/kb/ch04.md) |
+| `K05` | Status conditions, metrics, and health probes | [`references/kb/ch05.md`](references/kb/ch05.md) |
+| `K06` | Testing correctness and envtest limitations | [`references/kb/ch06.md`](references/kb/ch06.md) |
+| `K07` | OLM packaging and distribution | [`references/kb/ch07.md`](references/kb/ch07.md) |
+| `K08` | Webhooks, conversion, and multi-version APIs | [`references/kb/ch08.md`](references/kb/ch08.md) |
+
+Security track, from the [NSA/CISA Kubernetes Hardening Guidance](https://media.defense.gov/2022/Aug/29/2003066362/-1/-1/0/CTR_KUBERNETES_HARDENING_GUIDANCE_1.2_20220829.PDF), the [CNCF Cloud Native Security Whitepaper](https://www.cncf.io/wp-content/uploads/2022/09/CNCF_cloud-native-security-whitepaper-Sep2022.pdf) and [Supply Chain Security Paper](https://github.com/cncf/tag-security/blob/main/community/working-groups/supply-chain-security/supply-chain-security-paper/), [SLSA](https://slsa.dev/spec/v1.0/), and the [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/):
+
+| Checks | What it audits | Reference |
+| --- | --- | --- |
+| `S01`, `E-01`..`E-03` | External resource lifecycle and idempotency | [`references/ch01.md`](references/ch01.md) |
+| `S02`, `E-04` | Production blast radius | [`references/ch02.md`](references/ch02.md) |
+| `S03`, `E-05`, `E-06` | Workload hardening and least privilege | [`references/ch03.md`](references/ch03.md) |
+| `S04`, `E-07` | Supply chain integrity | [`references/ch04.md`](references/ch04.md) |
+| `S05`, `E-08`, `E-09` | Observability | [`references/ch05.md`](references/ch05.md) |
+| `S06`, `E-10` | Multi-tenancy isolation | [`references/ch06.md`](references/ch06.md) |
+| `S07`, `E-11` | Upgrade safety and migration | [`references/ch07.md`](references/ch07.md) |
+| `S08` | Cross-cutting synthesis | [`references/ch08.md`](references/ch08.md) |
+
+Per-check citations are in [`references/sources.md`](references/sources.md).
 
 The audit works through one chapter per fresh context and merges the results into a single report (`audit.json` and `audit.md`). Every finding carries a `file:line` location and a failure scenario.
 
