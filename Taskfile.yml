@@ -2,9 +2,6 @@ version: "3"
 
 vars:
   SKILL_NAME: kubernetes-operator-audit-skill
-  # The skill directory format is shared: Claude Code reads ~/.claude/skills,
-  # Codex reads ~/.agents/skills, and opencode reads both. Installing to both
-  # roots covers all three tools.
   CLAUDE_DIR: "{{.HOME}}/.claude/skills"
   CODEX_DIR: "{{.HOME}}/.agents/skills"
   PY: python3
@@ -36,11 +33,7 @@ tasks:
   eval-harness:
     desc: Deterministically verify the eval system - every committed run artifact is contract-valid and recorded hard-fixture scores reproduce. Does NOT run LLM auditors.
     cmds:
-      # 1. Every committed run artifact validates against the report contract
-      #    (full-mode, single-chapter targeted, or merged targeted; free-form
-      #    findings.json are skipped - they are graded by the blinded grader).
       - "{{.PY}} scripts/verify_artifacts.py"
-      # 2. Recorded hard-fixture scores still reproduce from the committed runs.
       - |
         set -e
         for case in hard-reconciler-mixed hard-security-mixed hard-webhook-observability-mixed; do

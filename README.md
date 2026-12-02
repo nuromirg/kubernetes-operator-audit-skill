@@ -1,6 +1,6 @@
 # kubernetes-operator-audit-skill
 
-A Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. 132 checks across 16 chapters in two tracks:
+A Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. More than 100 checks across 16 chapters in two tracks:
 
 - Kubebuilder (chapters 1-8, `K01`-`K08`): API/CRD design, reconciler correctness, finalizers, watches, conditions, testing, OLM, webhooks. Sourced from the [Kubebuilder book](https://book.kubebuilder.io/) and the [Operator Framework Book](https://www.oreilly.com/library/view/the-kubernetes-operator/9781803232850/).
 - Security (chapters 9-16, `S01`-`S08` plus `E-01`..`E-11`): external resource lifecycle, blast radius, workload hardening, supply chain, observability, multi-tenancy, upgrade safety, synthesis. Sourced from the [NSA/CISA Kubernetes Hardening Guidance](https://media.defense.gov/2022/Aug/29/2003066362/-1/-1/0/CTR_KUBERNETES_HARDENING_GUIDANCE_1.2_20220829.PDF), the [CNCF Cloud Native Security Whitepaper](https://www.cncf.io/wp-content/uploads/2022/09/CNCF_cloud-native-security-whitepaper-Sep2022.pdf) and [Supply Chain Security Paper](https://github.com/cncf/tag-security/blob/main/community/working-groups/supply-chain-security/supply-chain-security-paper/), the [SLSA v1.0 framework](https://slsa.dev/spec/v1.0/), and the [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/). Full per-check citations are in [`references/sources.md`](references/sources.md).
@@ -56,7 +56,6 @@ Ships runtime files only (no eval fixtures).
 ### Verify the install
 
 ```sh
-# From either installed copy, the catalog should load with 132 checks:
 cd ~/.claude/skills/kubernetes-operator-audit-skill   # or ~/.agents/skills/...
 python3 scripts/validate_report.py --list-checks | head -1
 ```
@@ -65,12 +64,12 @@ Claude Code and Codex then show the skill to the agent as `kubernetes-operator-a
 
 ## Paths reference
 
-| Tool | Global | Project-local |
-| --- | --- | --- |
-| Claude Code | `~/.claude/skills/<name>/` | `./.claude/skills/<name>/` |
-| Codex | `~/.agents/skills/<name>/` | `./.agents/skills/<name>/` |
-| opencode (reads both roots) | `~/.claude/skills/<name>/` or `~/.agents/skills/<name>/` | same, project-local |
-| opencode (native, optional) | `~/.config/opencode/skills/<name>/` | `./.opencode/skills/<name>/` |
+| Tool                        | Global                                                   | Project-local                |
+| --------------------------- | -------------------------------------------------------- | ---------------------------- |
+| Claude Code                 | `~/.claude/skills/<name>/`                               | `./.claude/skills/<name>/`   |
+| Codex                       | `~/.agents/skills/<name>/`                               | `./.agents/skills/<name>/`   |
+| opencode (reads both roots) | `~/.claude/skills/<name>/` or `~/.agents/skills/<name>/` | same, project-local          |
+| opencode (native, optional) | `~/.config/opencode/skills/<name>/`                      | `./.opencode/skills/<name>/` |
 
 ## Working from a local copy
 
@@ -95,7 +94,7 @@ cp -R SKILL.md references scripts ~/.agents/skills/kubernetes-operator-audit-ski
 Point the agent at an operator repository and ask for an audit. The skill:
 
 1. Inventories the repo (`scripts/inventory.py`, read-only).
-2. Runs `scripts/chapter.py plan` to assign the 132 checks to 16 chapters.
+2. Runs `scripts/chapter.py plan` to assign all checks to 16 chapters.
 3. Audits each chapter in isolation (`chapter.py context N`), saving a partial report.
 4. Merges into a final `audit.json` validated by `scripts/validate_report.py`, plus a human `audit.md`.
 
@@ -103,39 +102,39 @@ See `SKILL.md` and `references/chapter-workflow.md` for the full workflow.
 
 ### Scoping the audit
 
-By default the skill runs all 132 checks. To run only part of it, copy one of these prompts when you invoke the skill. The agent reads the chapter map from `scripts/chapter.py plan` and audits only what you name; the final report still records every catalog ID, marking the skipped ones out of scope.
+By default the skill runs all checks. To run only part of it, copy one of these prompts when you invoke the skill. The agent reads the chapter map from `scripts/chapter.py plan` and audits only what you name; the final report still records every catalog ID, marking the skipped ones out of scope.
 
 Whole track:
 
-| Prompt | Covers | Checks |
-| --- | --- | --- |
-| audit the kubebuilder track | chapters 1-8 | `K01`-`K08` |
-| audit the security track | chapters 9-16 | `S01`-`S08`, `E-01`..`E-11` |
+| Prompt                      | Covers        | Checks                      |
+| --------------------------- | ------------- | --------------------------- |
+| audit the kubebuilder track | chapters 1-8  | `K01`-`K08`                 |
+| audit the security track    | chapters 9-16 | `S01`-`S08`, `E-01`..`E-11` |
 
 Single area (kubebuilder):
 
-| Prompt | Checks |
-| --- | --- |
-| audit the CRD and API design | `K01` |
-| audit the reconciler implementation | `K02` |
-| audit finalizers and ownership | `K03` |
-| audit watches and event predicates | `K04` |
-| audit status conditions, metrics, and probes | `K05` |
-| audit the tests | `K06` |
-| audit the OLM packaging | `K07` |
-| audit the webhooks | `K08` |
+| Prompt                                       | Checks |
+| -------------------------------------------- | ------ |
+| audit the CRD and API design                 | `K01`  |
+| audit the reconciler implementation          | `K02`  |
+| audit finalizers and ownership               | `K03`  |
+| audit watches and event predicates           | `K04`  |
+| audit status conditions, metrics, and probes | `K05`  |
+| audit the tests                              | `K06`  |
+| audit the OLM packaging                      | `K07`  |
+| audit the webhooks                           | `K08`  |
 
 Single area (security):
 
-| Prompt | Checks |
-| --- | --- |
+| Prompt                                            | Checks                |
+| ------------------------------------------------- | --------------------- |
 | audit external resource lifecycle and idempotency | `S01`, `E-01`..`E-03` |
-| audit production blast radius | `S02`, `E-04` |
-| audit workload hardening and RBAC | `S03`, `E-05`, `E-06` |
-| audit supply chain integrity | `S04`, `E-07` |
-| audit observability | `S05`, `E-08`, `E-09` |
-| audit multi-tenancy isolation | `S06`, `E-10` |
-| audit upgrade safety | `S07`, `E-11` |
+| audit production blast radius                     | `S02`, `E-04`         |
+| audit workload hardening and RBAC                 | `S03`, `E-05`, `E-06` |
+| audit supply chain integrity                      | `S04`, `E-07`         |
+| audit observability                               | `S05`, `E-08`, `E-09` |
+| audit multi-tenancy isolation                     | `S06`, `E-10`         |
+| audit upgrade safety                              | `S07`, `E-11`         |
 
 You can also combine them, for example "audit finalizers and RBAC hardening".
 
@@ -149,3 +148,7 @@ task lint       # byte-compile all scripts
 ```
 
 CI runs `task lint` and `task ci`, and parse-checks the npx installer. The eval that measures how well the skill finds seeded defects runs separately; see `evals/README.md` and `evals/validation-results.md`.
+
+## License
+
+MIT
