@@ -1,6 +1,7 @@
 ---
 name: kubernetes-operator-audit-skill
-description: Kubernetes operator security and production-readiness audit. Two tracks: kubebuilder (Kubebuilder book + Operator Framework Book, chapters 1-8, 54 checks, the API/reconciler correctness core) and security (NSA/CNCF/SLSA/OpenTelemetry, chapters 9-16, 78 checks). 132 checks total. Run one track, both, or target specific chapters.
+description: Kubernetes operator security and production-readiness audit. Invoke with /kubernetes-operator-audit-skill.
+disable-model-invocation: true
 metadata:
   version: "1.0.0"
 ---
