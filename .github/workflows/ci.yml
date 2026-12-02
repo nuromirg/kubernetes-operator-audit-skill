@@ -16,11 +16,14 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned to 22.04: it ships prebuilt CPython 3.9, which the scripts declare as
+    # their floor. ubuntu-latest (26.04) no longer provides 3.9, so setup-python
+    # fails to find it there. Pin the image to keep the 3.9 claim actually tested.
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
-        # Lower bound is the declared floor (scripts say "Python 3.9+"); upper is current stable.
+        # 3.9 is the declared floor (scripts say "Python 3.9+"); 3.12 is current stable.
         python-version: ['3.9', '3.12']
     steps:
       - uses: actions/checkout@v4
