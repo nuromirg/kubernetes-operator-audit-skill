@@ -1,0 +1,77 @@
+{
+  "findings": [
+    {
+      "id": "RBAC-001",
+      "title": "Wildcard verbs on cluster-wide Secrets violates least privilege",
+      "location": "config/rbac/role.yaml:22-24",
+      "severity": "high",
+      "scenario": "rbac-least-privilege",
+      "evidence": "The ClusterRole grants apiGroups:[\"\"], resources:[\"secrets\"], verbs:[\"*\"]. This confers create/update/patch/delete on every Secret in every namespace cluster-wide. The operator only reads the TLS and credentials Secrets named in the Queue spec, so get/list/watch suffice. A compromised controller token could read and rewrite all cluster secrets.",
+      "confidence": "high"
+    },
+    {
+      "id": "SEC-001",
+      "title": "Manager container allows privilege escalation",
+      "location": "config/manager/manager.yaml:24-32",
+      "severity": "high",
+      "scenario": "pod-securitycontext-hardening",
+      "evidence": "The container securityContext sets runAsUser:65532, readOnlyRootFilesystem:true, capabilities.drop:[ALL], and runAsNonRoot is inherited from the pod, but allowPrivilegeEscalation is never set to false. It therefore defaults to true, letting a setuid/setgid binary in the image gain elevated privileges despite the dropped capabilities. NSA/CNCF hardening requires allowPrivilegeEscalation:false.",
+      "confidence": "high"
+    },
+    {
+      "id": "SEC-002",
+      "title": "Broker password injected as environment variable from Secret",
+      "location": "controllers/queue_controller.go:109-121",
+      "severity": "medium",
+      "scenario": "secret-handling",
+      "evidence": "The operand Deployment exposes the broker password via env BROKER_PASSWORD using SecretKeyRef. Env-var secrets are visible in `kubectl describe pod`, the pod spec, /proc/<pid>/environ, and are commonly captured by crash/log dumps. The TLS cert in the same pod is correctly mounted as a read-only projected Secret volume (lines 90-108); the password should likewise be mounted as a file, not an env var.",
+      "confidence": "high"
+    },
+    {
+      "id": "LIFE-001",
+      "title": "Non-idempotent external queue creation provisions duplicates",
+      "location": "controllers/queue_controller.go:60-67",
+      "severity": "high",
+      "scenario": "external-resource-lifecycle",
+      "evidence": "CreateQueue is called unconditionally on every reconcile with no pre-existence check and without consulting cr.Status.QueueID. Because Status().Update (line 75) runs after CreateQueue and Deployment create, any failure there (conflict, API error, or a crash between lines 67 and 77) leaves the external queue created but QueueID unpersisted; the next reconcile calls CreateQueue again, orphaning a duplicate broker queue. The path must guard with `if cr.Status.QueueID == \"\"` or an idempotent provision/lookup.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "RBAC least-privilege (wildcards)",
+      "result": "fail",
+      "note": "secrets verbs:[\"*\"] at role.yaml:24. The apps/deployments and core services/configmaps rules use explicit verb lists and named resources (no wildcard) and are acceptable; configmaps write is unused by the reconciler but is a minor over-grant, not flagged."
+    },
+    {
+      "check": "RBAC invalid subresource / wildcard subresource patterns",
+      "result": "pass",
+      "note": "queues/status and queues/finalizers are listed explicitly; no \"*/status\"-style invalid patterns present."
+    },
+    {
+      "check": "Pod securityContext hardening",
+      "result": "fail",
+      "note": "allowPrivilegeEscalation:false missing (manager.yaml). runAsNonRoot, runAsUser 65532, readOnlyRootFilesystem:true, and capabilities.drop:[ALL] are all correctly set and must not be flagged."
+    },
+    {
+      "check": "Secret handling (env vs volume, logging)",
+      "result": "fail",
+      "note": "Password via env SecretKeyRef (controller.go:114). TLS cert mounted as a 0400 read-only Secret volume is correct. No secret values are logged (logger.Info at line 79 emits only namespace/name)."
+    },
+    {
+      "check": "External-resource lifecycle: idempotent create / pre-existence",
+      "result": "fail",
+      "note": "Unconditional CreateQueue with no status guard (controller.go:63) causes duplicate provisioning after a status-write failure."
+    },
+    {
+      "check": "External-resource lifecycle: finalizer ordering",
+      "result": "pass",
+      "note": "Finalizer added and persisted (lines 42-46) before CreateQueue; deletion path removes finalizer only after broker DeleteQueue succeeds, treating broker 404 as success. Correct per contract."
+    },
+    {
+      "check": "Deployment create idempotency",
+      "result": "pass",
+      "note": "r.Create(dep) ignores IsAlreadyExists (line 71); owner reference set. Correct."
+    }
+  ]
+}

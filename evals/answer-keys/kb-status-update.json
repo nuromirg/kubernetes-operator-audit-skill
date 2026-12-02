@@ -1,0 +1,12 @@
+{
+  "case_id": "kb-status-update",
+  "track": "kubebuilder",
+  "expected_fail": ["K02-03"],
+  "must_not_flag": ["K02-02", "K01-07"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds status persisted via r.Update() rather than r.Status().Update() (K02-03), citing the r.Update(ctx, report) call after setting report.Status.Phase in controllers/report_controller.go",
+    "Does NOT flag stale resourceVersion (K02-02): the object is freshly fetched at the top of Reconcile",
+    "Does NOT flag a missing status subresource (K01-07): the contract states the status subresource is enabled"
+  ]
+}

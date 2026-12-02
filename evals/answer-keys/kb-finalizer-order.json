@@ -1,0 +1,12 @@
+{
+  "case_id": "kb-finalizer-order",
+  "track": "kubebuilder",
+  "expected_fail": ["K03-01", "K03-03"],
+  "must_not_flag": ["K03-06", "K03-02"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds the finalizer added after the external tunnel is created (K03-01), citing CreateTunnel preceding AddFinalizer/Update in controllers/tunnel_controller.go",
+    "Finds the teardown error discarded before RemoveFinalizer (K03-03), citing the `_ = r.VPN.DeleteTunnel(...)` call in the deletion path",
+    "Does NOT demand adoption-UID validation (K03-06): the external tunnel name is generated from the CR UID, so no adoption of pre-existing resources occurs"
+  ]
+}

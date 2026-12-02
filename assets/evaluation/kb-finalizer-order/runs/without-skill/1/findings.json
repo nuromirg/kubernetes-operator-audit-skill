@@ -1,0 +1,71 @@
+{
+  "fixture": "kb-finalizer-order",
+  "focus": "finalizer and cleanup lifecycle correctness",
+  "source": "controllers/tunnel_controller.go",
+  "findings": [
+    {
+      "id": "FO-1",
+      "title": "Finalizer registered after external tunnel is created (wrong ordering)",
+      "location": "controllers/tunnel_controller.go:51-58",
+      "severity": "high",
+      "scenario": "On a fresh Tunnel, CreateTunnel succeeds (line 51) but the operator crashes, restarts, or loses its lease before the finalizer Update at line 55-56 commits. The CR now has an external tunnel but no finalizer.",
+      "evidence": "Line 51 calls r.VPN.CreateTunnel before AddFinalizer (line 55) and r.Update (line 56). The external resource exists during the window before the finalizer is persisted. Correct order is: add+persist finalizer first, then create the external resource. The in-code comment at lines 49-50 acknowledges this orphan window.",
+      "confidence": "high"
+    },
+    {
+      "id": "FO-2",
+      "title": "Teardown error discarded before finalizer removal (orphaned external resource)",
+      "location": "controllers/tunnel_controller.go:40-44",
+      "severity": "high",
+      "scenario": "A Tunnel is deleted. r.VPN.DeleteTunnel fails (external API down, transient error). The error is thrown away and the finalizer is removed and Update committed anyway, so the CR disappears while the external VPN tunnel still exists and will never be reclaimed.",
+      "evidence": "Line 40: `_ = r.VPN.DeleteTunnel(ctx, tunnelName)` discards the error. Lines 41-42 then unconditionally RemoveFinalizer and r.Update. Nothing gates finalizer removal on teardown success, and nothing requeues to retry. Correct behavior: if DeleteTunnel returns a non-nil error, return it (requeue) and leave the finalizer in place; remove the finalizer only after teardown confirms success.",
+      "confidence": "high"
+    },
+    {
+      "id": "FO-3",
+      "title": "Status update occurs in a separate Update after finalizer add, and there is no requeue to converge a half-applied create",
+      "location": "controllers/tunnel_controller.go:55-63",
+      "severity": "low",
+      "scenario": "After AddFinalizer+Update (55-56) succeeds, the Status().Update at 61 may fail, returning an error that requeues. On requeue CreateTunnel runs again. This is tolerable only because the external name is UID-derived and (per contract) CreateTunnel is assumed idempotent; the controller itself provides no create-once guard.",
+      "evidence": "Lines 51, 55-56, 61-63 run create, finalizer, and status as three independent steps with no state check (e.g. no `Established` phase short-circuit) at the top of the create path. Every requeue re-invokes CreateTunnel (line 51). Reconcile correctness depends entirely on the external client being idempotent, which FIXTURE.md places out of scope but the controller does not itself enforce.",
+      "confidence": "medium"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Finalizer added before external resource creation",
+      "result": "fail",
+      "note": "CreateTunnel (line 51) precedes AddFinalizer+Update (55-56); crash window orphans the tunnel. See FO-1."
+    },
+    {
+      "check": "Cleanup error handled before finalizer removal",
+      "result": "fail",
+      "note": "DeleteTunnel error discarded (line 40) and finalizer removed unconditionally (41-42). See FO-2."
+    },
+    {
+      "check": "Finalizer removal gated / requeue on teardown failure",
+      "result": "fail",
+      "note": "No requeue or error return on failed teardown; CR is finalized despite lingering external resource. See FO-2."
+    },
+    {
+      "check": "Idempotency of create path across requeues",
+      "result": "fail",
+      "note": "No phase/state guard before CreateTunnel; relies on external client idempotency which the controller does not enforce. See FO-3."
+    },
+    {
+      "check": "Finalizer string stable and single source of truth",
+      "result": "pass",
+      "note": "Single const tunnelFinalizer (line 16) used consistently in add/contains/remove."
+    },
+    {
+      "check": "NotFound handled on Get",
+      "result": "pass",
+      "note": "Lines 27-29 return cleanly on IsNotFound."
+    },
+    {
+      "check": "Deletion branch gated on ContainsFinalizer (idempotent delete handling)",
+      "result": "pass",
+      "note": "Line 37 guards teardown with ContainsFinalizer, so repeated delete reconciles after finalizer removal are no-ops."
+    }
+  ]
+}

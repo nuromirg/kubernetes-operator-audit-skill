@@ -1,0 +1,170 @@
+{
+  "scope": {
+    "repository": "sec-rbac-wildcard",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 11,
+    "check_ids": [
+      "S03-01",
+      "S03-02",
+      "S03-03",
+      "S03-04",
+      "S03-05",
+      "S03-06",
+      "S03-07",
+      "S03-08",
+      "S03-09",
+      "S03-10",
+      "S03-11",
+      "E-05",
+      "E-06"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Synthetic static-only fixture; not buildable or deployable.",
+      "Only config/rbac/role.yaml is present. No operator Deployment/Pod spec, no ServiceAccount, no NetworkPolicy, no controller source, and no operand Pod templates exist in the fixture, so hardening checks requiring those artifacts are not_applicable.",
+      "FIXTURE.md states pod hardening, image pinning, reconcile logic, and status mechanics are correct and out of scope; the operator does not read/list/watch Secrets."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S03-01",
+      "status": "fail",
+      "reason": "ClusterRole grants wildcard verbs on the widgets resource",
+      "evidence": [
+        "config/rbac/role.yaml:7-11: apiGroup apps.example.com, resources [widgets], verbs: [\"*\"] grants full control (get/list/watch/create/update/patch/delete and any future verb)"
+      ]
+    },
+    {
+      "id": "S03-02",
+      "status": "pass",
+      "reason": "No rule references the secrets resource; the role grants no list/watch on Secrets",
+      "evidence": [
+        "config/rbac/role.yaml:5-32: rules reference only apps.example.com widgets, apps.example.com */status, and apps deployments; no 'secrets' resource present"
+      ]
+    },
+    {
+      "id": "S03-03",
+      "status": "not_applicable",
+      "reason": "No operator Deployment/Pod spec exists in the fixture",
+      "evidence": [
+        "Fixture contains only config/rbac/role.yaml and FIXTURE.md; no manager container securityContext to evaluate. FIXTURE.md marks pod hardening as correct and out of scope."
+      ]
+    },
+    {
+      "id": "S03-04",
+      "status": "not_applicable",
+      "reason": "No operator container securityContext exists in the fixture",
+      "evidence": [
+        "No Deployment/Pod manifest present; capabilities.drop cannot be evaluated. FIXTURE.md marks pod hardening out of scope."
+      ]
+    },
+    {
+      "id": "S03-05",
+      "status": "not_applicable",
+      "reason": "No operator container securityContext exists in the fixture",
+      "evidence": [
+        "No Deployment/Pod manifest present; readOnlyRootFilesystem cannot be evaluated. FIXTURE.md marks pod hardening out of scope."
+      ]
+    },
+    {
+      "id": "S03-06",
+      "status": "not_applicable",
+      "reason": "No operator or operand Pod templates referencing Secrets exist",
+      "evidence": [
+        "No Pod specs present; no secretKeyRef to evaluate. FIXTURE.md states the operator does not read Secrets."
+      ]
+    },
+    {
+      "id": "S03-07",
+      "status": "not_applicable",
+      "reason": "No controller source code present in the fixture",
+      "evidence": [
+        "Fixture contains only config/rbac/role.yaml and FIXTURE.md; no Go source to grep for Secret logging."
+      ]
+    },
+    {
+      "id": "S03-08",
+      "status": "not_applicable",
+      "reason": "No operand Pod templates or ServiceAccount resources exist",
+      "evidence": [
+        "No ServiceAccount or operand Pod spec present; automountServiceAccountToken cannot be evaluated."
+      ]
+    },
+    {
+      "id": "S03-09",
+      "status": "not_applicable",
+      "reason": "No operator Deployment, namespace config, or NetworkPolicy present",
+      "evidence": [
+        "Fixture contains only an RBAC manifest; no config/ NetworkPolicy or namespace definition to evaluate."
+      ]
+    },
+    {
+      "id": "S03-10",
+      "status": "not_applicable",
+      "reason": "No operator Deployment manifest present",
+      "evidence": [
+        "No image/imagePullPolicy fields exist in the fixture. FIXTURE.md marks image pinning as correct and out of scope."
+      ]
+    },
+    {
+      "id": "S03-11",
+      "status": "fail",
+      "reason": "RBAC uses an invalid wildcard subresource pattern that matches nothing",
+      "evidence": [
+        "config/rbac/role.yaml:14-19: apiGroup apps.example.com, resources [\"*/status\"] is an invalid Kubernetes RBAC pattern; the intended widgets/status update/patch permission silently does not exist"
+      ]
+    },
+    {
+      "id": "E-05",
+      "status": "not_applicable",
+      "reason": "No projected service account token volume exists in the fixture",
+      "evidence": [
+        "No Pod spec or projected token volume present; expirationSeconds cannot be evaluated."
+      ]
+    },
+    {
+      "id": "E-06",
+      "status": "not_applicable",
+      "reason": "No operand Pod templates exist in the fixture",
+      "evidence": [
+        "No Pod templates present; privileged/hostPID/hostNetwork/hostIPC cannot be evaluated."
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH03-F001",
+      "check_ids": [
+        "S03-01"
+      ],
+      "severity": "critical",
+      "title": "ClusterRole grants wildcard verbs on widgets, violating least privilege",
+      "location": "config/rbac/role.yaml:7-11",
+      "scenario": "The controller's ClusterRole grants verbs: [\"*\"] on widgets in the apps.example.com group. The operator contract only requires specific verbs plus status update. A compromised operator process (via container escape or dependency compromise) inherits delete and any future verbs on all Widget CRs across the cluster, widening blast radius beyond what reconciliation needs.",
+      "evidence": [
+        "config/rbac/role.yaml:11: verbs: [\"*\"] on resources [widgets]"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Enumerate the exact required verbs on widgets (e.g. get, list, watch, update, patch). Split read vs. write into separate rules if appropriate; verify with kubectl auth can-i --list.",
+      "verification": "Render the ClusterRole and assert the widgets rule contains an explicit verb list with no \"*\" entry."
+    },
+    {
+      "id": "CH03-F002",
+      "check_ids": [
+        "S03-11"
+      ],
+      "severity": "high",
+      "title": "Invalid wildcard subresource pattern silently drops status-update permission",
+      "location": "config/rbac/role.yaml:14-19",
+      "scenario": "The rule grants update/patch on resources [\"*/status\"]. Kubernetes RBAC does not honor wildcard subresource patterns, so this rule matches no resource. The intended widgets/status update permission silently does not exist, and status writes by the controller will be denied at runtime (403), stalling reconciliation.",
+      "evidence": [
+        "config/rbac/role.yaml:17: resources: [\"*/status\"] under apiGroup apps.example.com with verbs update, patch"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Replace \"*/status\" with the explicit subresource: resources: [\"widgets/status\"] with verbs [update, patch].",
+      "verification": "Render the ClusterRole and assert resources contains \"widgets/status\" and no \"*/...\" subresource pattern; confirm kubectl auth can-i update widgets/status succeeds for the service account."
+    }
+  ],
+  "tests": []
+}

@@ -1,0 +1,121 @@
+{
+  "scope": {
+    "repository": "x-schema-drift-mass-reconcile",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 1,
+    "check_ids": [
+      "K01-01",
+      "K01-02",
+      "K01-03",
+      "K01-04",
+      "K01-05",
+      "K01-06",
+      "K01-07"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Static-only audit; synthetic fixture is not buildable. RBAC, ownership, finalizers, status wiring and reconcile body assumed correct per FIXTURE.md."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K01-01",
+      "status": "pass",
+      "reason": "Reconciler reconstructs state from a live Get of the CR; no branching on cr.Status fields.",
+      "evidence": [
+        "controllers/queue_controller.go:20-33: Reconcile Gets the Queue and sets Status.Phase without reading Status to decide whether to skip work"
+      ]
+    },
+    {
+      "id": "K01-02",
+      "status": "pass",
+      "reason": "No serialized time.Time fields; the only timestamp-like concern is absent.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:7-26: QueueSpec/QueueStatus declare no time.Time fields"
+      ]
+    },
+    {
+      "id": "K01-03",
+      "status": "pass",
+      "reason": "No CPU/memory/storage quantity fields in spec or status.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:8-26: fields are Name (string), MaxRetries (int32), VisibilityTimeoutSeconds (int32), Phase (string)"
+      ]
+    },
+    {
+      "id": "K01-04",
+      "status": "pass",
+      "reason": "Optional field VisibilityTimeoutSeconds carries omitempty; required fields Name and MaxRetries are intentionally value types.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:20: VisibilityTimeoutSeconds int32 json:\"visibilityTimeoutSeconds,omitempty\"",
+        "api/v1alpha1/queue_types.go:10,15: Name and MaxRetries are required (no omitempty), matching CRD required list"
+      ]
+    },
+    {
+      "id": "K01-05",
+      "status": "fail",
+      "reason": "MaxRetries has a bounded valid range (0..100) but no kubebuilder validation markers, so out-of-range values are accepted and fail cryptically at runtime.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:12-15: MaxRetries int32 documented as valid range 0..100 but declared without +kubebuilder:validation:Minimum/Maximum markers",
+        "config/crd/bases/apps.example.com_queues.yaml:33-35: generated maxRetries schema has type integer with no minimum/maximum"
+      ]
+    },
+    {
+      "id": "K01-06",
+      "status": "fail",
+      "reason": "VisibilityTimeoutSeconds was added to the type after the committed CRD was generated; the CRD lacks the field, so it is pruned on write until make manifests is re-run and committed.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:17-20: VisibilityTimeoutSeconds field present in QueueSpec",
+        "config/crd/bases/apps.example.com_queues.yaml:28-35: spec.properties contains only name and maxRetries; visibilityTimeoutSeconds is absent"
+      ]
+    },
+    {
+      "id": "K01-07",
+      "status": "pass",
+      "reason": "Status subresource marker present, generated CRD declares subresources.status, and status writes use r.Status().Update().",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:29: +kubebuilder:subresource:status",
+        "config/crd/bases/apps.example.com_queues.yaml:17-18: subresources.status: {}",
+        "controllers/queue_controller.go:30: r.Status().Update(ctx, queue)"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH09-F001",
+      "check_ids": [
+        "K01-05"
+      ],
+      "severity": "medium",
+      "title": "Bounded maxRetries field carries no CRD validation markers",
+      "location": "api/v1alpha1/queue_types.go:12-15",
+      "scenario": "A user applies a Queue with spec.maxRetries: 10000; the API server accepts it because no minimum/maximum constrains the schema; the controller then fails at runtime with a cryptic error instead of a clear admission rejection.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:12-15: valid range 0..100 documented but no +kubebuilder:validation markers",
+        "config/crd/bases/apps.example.com_queues.yaml:33-35: maxRetries schema has no minimum/maximum"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Add +kubebuilder:validation:Minimum=0 and +kubebuilder:validation:Maximum=100 to MaxRetries; run make manifests and commit the regenerated CRD.",
+      "verification": "Apply a Queue with maxRetries=101 and assert the API server rejects it with a validation error."
+    },
+    {
+      "id": "CH09-F002",
+      "check_ids": [
+        "K01-06"
+      ],
+      "severity": "medium",
+      "title": "Committed CRD has drifted from type definitions (visibilityTimeoutSeconds missing)",
+      "location": "config/crd/bases/apps.example.com_queues.yaml:28-35",
+      "scenario": "A user applies a Queue setting spec.visibilityTimeoutSeconds; because the structural schema in the committed CRD does not declare the field, the API server prunes it on write; the stored object silently loses the value and the controller never sees the user's intent.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:17-20: VisibilityTimeoutSeconds added to QueueSpec",
+        "config/crd/bases/apps.example.com_queues.yaml:28-35: field absent from generated schema"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Run make manifests to regenerate config/crd/bases/apps.example.com_queues.yaml, commit it, and add a CI drift-detection step that fails when generated files differ from committed files.",
+      "verification": "After regenerating, apply a Queue with visibilityTimeoutSeconds set and confirm the value persists (is not pruned)."
+    }
+  ],
+  "tests": []
+}

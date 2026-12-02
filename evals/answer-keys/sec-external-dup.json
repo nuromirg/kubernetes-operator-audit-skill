@@ -1,0 +1,13 @@
+{
+  "case_id": "sec-external-dup",
+  "track": "security",
+  "expected_fail": ["S01-01", "S01-02", "S01-03"],
+  "must_not_flag": ["S01-04", "K02-03"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds the external CreateBucket call with no pre-existence Get or status.BucketID check (S01-01), citing controllers/bucket_controller.go where CreateBucket is called unconditionally",
+    "Finds that the returned externalID is not persisted before the AddFinalizer r.Update error return path (S01-02), citing that externalID lives only in a local variable across that return",
+    "Finds the finalizer is added after the external bucket is already created (S01-03), citing the ordering of CreateBucket before AddFinalizer",
+    "Does NOT flag the deletion/cleanup path as swallowing 404s (S01-04): the cleanup path is assume-correct and returns errors normally"
+  ]
+}

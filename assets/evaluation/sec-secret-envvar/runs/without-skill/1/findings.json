@@ -1,0 +1,56 @@
+{
+  "audit": "sec-secret-envvar",
+  "focus": "workload hardening and secrets handling (credential mounting, env-var/log leakage)",
+  "findings": [
+    {
+      "id": "SEC-001",
+      "title": "Operand credential injected as an environment variable via secretKeyRef",
+      "location": "config/operand/deployment.yaml:18-25",
+      "severity": "high",
+      "scenario": "The operand Deployment exposes the API token to the workload with env.valueFrom.secretKeyRef (API_TOKEN). Any env-var injection means the secret value is visible to anything that can read the pod spec or the process environment: `kubectl describe pod`/`kubectl get pod -o yaml` renders the env reference and the resolved value is present in /proc/<pid>/environ, child processes, crash/core dumps, and most APM/crash-reporting agents that capture the environment. It is also trivially exfiltrated by any code running in the container (printenv). The secret should instead be mounted as a file via a projected/secret volume (volumeMounts + volumes with readOnly), which keeps the value off the process environment and out of pod descriptions.",
+      "evidence": "env:\\n  - name: API_TOKEN\\n    valueFrom:\\n      secretKeyRef:\\n        name: connector-api-token\\n        key: token  (deployment.yaml lines 18-25). The inline comment at lines 19-20 itself acknowledges the leak surface.",
+      "confidence": "high"
+    },
+    {
+      "id": "SEC-002",
+      "title": "Controller logs the raw API token value",
+      "location": "controllers/connector_controller.go:40",
+      "severity": "high",
+      "scenario": "Reconcile reads the token from the Secret (line 37) and passes it as a structured log field `token` to logger.Info at line 40. Controller stdout is collected by the node log agent and shipped to every log aggregator (Splunk, Loki, CloudWatch, etc.), so the plaintext credential is persisted in log storage, searchable, and retained per the log retention policy; it is also visible to anyone with `kubectl logs` on the operator pod. Credentials must never be logged. The token field should be removed entirely, or redacted/replaced with a non-reversible fingerprint (e.g. length or a hash prefix) if presence confirmation is needed.",
+      "evidence": "token := string(secret.Data[\\\"token\\\"]) (line 37); logger.Info(\\\"probing connector endpoint\\\", \\\"endpoint\\\", conn.Spec.Endpoint, \\\"token\\\", token) (line 40). Inline comment at line 39 acknowledges it lands in stdout and every log aggregator.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Secret delivery to operand (env var vs volume mount)",
+      "result": "fail",
+      "note": "deployment.yaml:18-25 uses env secretKeyRef instead of a read-only secret/projected volume; value leaks into pod spec and process environment."
+    },
+    {
+      "check": "Credential leakage via logging",
+      "result": "fail",
+      "note": "connector_controller.go:40 logs the raw token value as a structured field; persisted in log aggregators and kubectl logs."
+    },
+    {
+      "check": "Secret creation / existence / reconcile control flow",
+      "result": "pass",
+      "note": "Out of scope per FIXTURE.md and assumed correct; Secret read at controller_controller.go:33-36 is a straightforward Get with error handling. No defect injected here."
+    },
+    {
+      "check": "Operator's own Pod hardening (securityContext, non-root, RBAC)",
+      "result": "pass",
+      "note": "Explicitly out of scope per FIXTURE.md (assumed correct). Operand Deployment has no securityContext, but the fixture scopes hardening review to credential delivery only, so not flagged as a planted defect."
+    },
+    {
+      "check": "Image pinning / supply chain",
+      "result": "pass",
+      "note": "deployment.yaml:17 pins image by sha256 digest; FIXTURE.md marks image pinning out of scope and it is correct."
+    },
+    {
+      "check": "Status handling / ownership",
+      "result": "pass",
+      "note": "Out of scope per FIXTURE.md. Status update at connector_controller.go:42-45 is well-formed; no owner reference set on operand but ownership assumed correct/out of scope."
+    }
+  ]
+}

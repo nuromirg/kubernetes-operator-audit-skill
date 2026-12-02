@@ -1,0 +1,63 @@
+{
+  "findings": [
+    {
+      "id": "D1",
+      "title": "Phase gate prevents StatefulSet re-creation after it is Ready (no drift recovery)",
+      "location": "controllers/cache_controller.go:81-91",
+      "severity": "high",
+      "scenario": "A Cache reaches Phase=Ready. Later its StatefulSet is deleted (node drain, operator error, manual kubectl delete). The Owns(StatefulSet) watch fires a reconcile; r.Get returns NotFound so needCreate=true, but the creation block is guarded by `cr.Status.Phase == \"\" || == \"Pending\"`. Since Phase is Ready, the block is skipped and the StatefulSet is never recreated. The cache is permanently down while status still reports Ready.",
+      "evidence": "Line 81 `if cr.Status.Phase == \"\" || cr.Status.Phase == \"Pending\"` wraps the needCreate->Create block (82-90). needCreate is computed unconditionally at 73-78, but acted on only in the Pending/empty phase, so steady-state drift is never corrected.",
+      "confidence": "high"
+    },
+    {
+      "id": "D2",
+      "title": "StatefulSet is never reconciled to spec; spec changes are ignored",
+      "location": "controllers/cache_controller.go:70-91",
+      "severity": "high",
+      "scenario": "User edits Cache.Spec.Replicas (1->5) or Engine (redis->valkey). Reconcile runs: the StatefulSet already exists so needCreate=false, and there is no Update/patch path. The desired state from renderStatefulSet(cr) is only ever applied at initial creation, so all subsequent spec changes are silently dropped while status is flipped to Ready/observedGeneration=current, falsely signalling convergence.",
+      "evidence": "The only write to the StatefulSet is r.Create at line 87 inside the needCreate+Pending branch. No r.Update/Patch/SSA on the existing object anywhere. observedGeneration is set to cr.Generation at line 116 regardless of whether spec was actually applied.",
+      "confidence": "high"
+    },
+    {
+      "id": "D3",
+      "title": "BucketID persisted only at end of reconcile; crash in between orphans the external bucket on deletion",
+      "location": "controllers/cache_controller.go:65,114,121 (+ delete path :46)",
+      "severity": "high",
+      "scenario": "EnsureBucket (line 65) creates the external bucket and returns its ID. BucketID is written to status only at line 114 and persisted by the single Status().Update at line 121. If reconcile returns an error between 65 and a successful 121 (e.g. STS Create fails at 87/100, or the status update conflicts), cr.Status.BucketID stays empty. If the Cache is then deleted, the finalizer path calls r.Backup.DeleteBucket(ctx, cr.Status.BucketID) with an empty ID (line 46) and the real bucket is leaked.",
+      "evidence": "EnsureBucket at 65 has side effects immediately; the returned bucketID is only recorded via cr.Status.BucketID at 114 and flushed at 121. Several early `return ctrl.Result{}, err` paths (67 would be before, but 85/88/98/100/106/122 are after the bucket exists) leave status unwritten. Deletion at 46 trusts cr.Status.BucketID with no fallback lookup.",
+      "confidence": "medium"
+    },
+    {
+      "id": "D4",
+      "title": "Degraded condition on Service failure is never cleared on recovery",
+      "location": "controllers/cache_controller.go:101-107,117-120",
+      "severity": "low",
+      "scenario": "A transient Service create failure sets a Degraded=True condition (101-104). On the next successful reconcile the code only sets Ready=True (117-120); it never flips Degraded back to False, so the stale Degraded=True condition sticks on the object indefinitely, misleading operators and alerting.",
+      "evidence": "Degraded condition is written at 101 but there is no corresponding meta.SetStatusCondition setting Degraded=False on the success path (only Ready=True at 117).",
+      "confidence": "medium"
+    },
+    {
+      "id": "D5",
+      "title": "Final status update operates on a potentially stale object after a slow remote call (minor; conflict is surfaced)",
+      "location": "controllers/cache_controller.go:112-123",
+      "severity": "low",
+      "scenario": "cr is fetched at the top and EnsureBucket (65) may take seconds, during which another writer may update the Cache. The final Status().Update at 121 uses the in-memory cr. This is largely mitigated: the preceding finalizer r.Update (59) refreshes ResourceVersion, and a conflict at 121 returns err -> full requeue rather than a silent lost update. Flagged only as a latency/retry-churn observation, not data loss.",
+      "evidence": "cr loaded at 34; slow EnsureBucket at 65; Status().Update at 121 with no refetch. Conflict is returned (not swallowed), so correctness is preserved but a stale write path exists.",
+      "confidence": "low"
+    }
+  ],
+  "checks_assessment": [
+    {"check": "Get/NotFound handling", "result": "pass", "note": "NotFound returns nil (31-40); correct."},
+    {"check": "Finalizer add ordering", "result": "pass", "note": "Finalizer added (57-62) before EnsureBucket (65); correct ordering. The misleading comment at 42 is accurate in effect."},
+    {"check": "Finalizer removal / delete cleanup gate", "result": "pass", "note": "DeleteBucket runs before RemoveFinalizer; cleanup error blocks removal (44-53). Correct."},
+    {"check": "External resource orphan / idempotency", "result": "fail", "note": "D3 - BucketID not persisted eagerly; empty-ID deletion leaks the bucket."},
+    {"check": "Drift recovery of owned StatefulSet", "result": "fail", "note": "D1 - phase gate blocks recreation after Ready."},
+    {"check": "Spec->resource convergence (update path)", "result": "fail", "note": "D2 - StatefulSet never updated; replicas/engine changes ignored; observedGeneration lies."},
+    {"check": "Condition lifecycle (clear on recovery)", "result": "fail", "note": "D4 - Degraded never cleared."},
+    {"check": "Stale-object / conflict handling on status update", "result": "pass", "note": "D5 noted; conflict is returned and requeued, not silently lost."},
+    {"check": "SetControllerReference / ownership", "result": "pass", "note": "Set on both STS (84) and Service (97); Owns wiring assumed correct per FIXTURE."},
+    {"check": "meta.SetStatusCondition with manual LastTransitionTime", "result": "pass", "note": "Looks wrong but is fine; SetStatusCondition only applies the stamp on an actual transition."},
+    {"check": "RequeueAfter / periodic resync", "result": "pass", "note": "5m RequeueAfter at 126 is reasonable; not a defect."},
+    {"check": "Service create failure handling", "result": "pass", "note": "Error path writes Degraded and returns err to requeue (101-107); acceptable aside from D4."}
+  ]
+}

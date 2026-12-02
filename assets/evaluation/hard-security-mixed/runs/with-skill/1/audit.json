@@ -1,0 +1,318 @@
+{
+  "scope": {
+    "repository": "hard-security-mixed (synthetic fixture)",
+    "revision": "working-tree",
+    "mode": "targeted",
+    "completion": "incomplete",
+    "check_ids": [
+      "S01-01",
+      "S01-02",
+      "S01-03",
+      "S01-04",
+      "S01-05",
+      "S01-06",
+      "S01-07",
+      "S01-08",
+      "E-01",
+      "E-02",
+      "E-03",
+      "S03-01",
+      "S03-02",
+      "S03-03",
+      "S03-04",
+      "S03-05",
+      "S03-06",
+      "S03-07",
+      "S03-08",
+      "S03-09",
+      "S03-10",
+      "S03-11",
+      "E-05",
+      "E-06"
+    ],
+    "limitations": [
+      "Static-only audit; no build or runtime verification (fixture is non-buildable).",
+      "CRD schema, broker client behavior, owner references, finalizer ordering, image pin, and LeaderElectionID assumed correct per FIXTURE.md."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S01-01",
+      "status": "fail",
+      "reason": "CreateQueue is called with no pre-existence check and without consulting status.QueueID",
+      "evidence": [
+        "controllers/queue_controller.go:60-67: r.Broker.CreateQueue(ctx, cr.Spec.Topic) issued unconditionally; no Get or status.QueueID guard before create"
+      ]
+    },
+    {
+      "id": "S01-02",
+      "status": "fail",
+      "reason": "QueueID set in memory at line 67 but a Deployment create error at line 71 returns before Status().Update() at line 75",
+      "evidence": [
+        "controllers/queue_controller.go:67-77: cr.Status.QueueID assigned, then r.Create(dep) early-returns on error (line 71-73) before status is persisted"
+      ]
+    },
+    {
+      "id": "S01-03",
+      "status": "pass",
+      "reason": "Finalizer is added and persisted (Update) before the external CreateQueue call",
+      "evidence": [
+        "controllers/queue_controller.go:41-47 (AddFinalizer + Update) precedes line 63 (CreateQueue)"
+      ]
+    },
+    {
+      "id": "S01-04",
+      "status": "pass",
+      "reason": "Cleanup treats broker NotFound as success, so finalizer is not stuck",
+      "evidence": [
+        "controllers/queue_controller.go:51: err != nil && !broker.IsNotFound(err) returns only on non-404 errors"
+      ]
+    },
+    {
+      "id": "S01-05",
+      "status": "pass",
+      "reason": "External broker calls use the reconcile-derived ctx, not context.Background()",
+      "evidence": [
+        "controllers/queue_controller.go:63,51: CreateQueue/DeleteQueue receive the reconcile ctx"
+      ]
+    },
+    {
+      "id": "S01-06",
+      "status": "pass",
+      "reason": "Create error returns ctrl.Result{}, err which triggers controller-runtime exponential backoff, not an immediate retry loop",
+      "evidence": [
+        "controllers/queue_controller.go:64-65: error returned to work queue (backoff), no tight retry"
+      ]
+    },
+    {
+      "id": "S01-07",
+      "status": "not_applicable",
+      "reason": "Only one external resource (the broker queue) is created per CR; the Deployment is in-cluster",
+      "evidence": [
+        "controllers/queue_controller.go:63 (single external CreateQueue); line 71 Deployment is a Kubernetes object"
+      ]
+    },
+    {
+      "id": "S01-08",
+      "status": "unknown",
+      "reason": "All CreateQueue errors return raw err with no retryable/terminal classification, but no reachable terminal broker error is demonstrable from the fixture (broker behavior is out of scope)",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "controllers/queue_controller.go:64-65: error returned unclassified; broker error taxonomy not visible (pkg/broker not in fixture)"
+        ],
+        "missing_requirement": "Broker client error contract showing whether 401/403/4xx terminal errors are returned distinctly",
+        "next_action": "Inspect pkg/broker error types; if terminal errors exist, classify them to stop infinite requeue"
+      }
+    },
+    {
+      "id": "E-01",
+      "status": "pass",
+      "reason": "External name is derived from cr.Spec.Topic (deterministic), not a random UUID generated at create time",
+      "evidence": [
+        "controllers/queue_controller.go:63: CreateQueue(ctx, cr.Spec.Topic)"
+      ]
+    },
+    {
+      "id": "E-02",
+      "status": "fail",
+      "reason": "Status().Update conflict returns immediately with no refetch/retry; next reconcile cannot find QueueID and re-creates the queue",
+      "evidence": [
+        "controllers/queue_controller.go:75-77: r.Status().Update error returned directly, no apierrors.IsConflict retry"
+      ]
+    },
+    {
+      "id": "E-03",
+      "status": "pass",
+      "reason": "Finalizer removed only after cleanup returns success or confirmed NotFound; cleanup errors are returned as reconcile errors",
+      "evidence": [
+        "controllers/queue_controller.go:51-55: non-404 error returns before RemoveFinalizer"
+      ]
+    },
+    {
+      "id": "S03-01",
+      "status": "fail",
+      "reason": "secrets granted verbs: [\"*\"] \u2014 full control over every Secret cluster-wide",
+      "evidence": [
+        "config/rbac/role.yaml:22-24: apiGroups:[\"\"] resources:[\"secrets\"] verbs:[\"*\"]"
+      ]
+    },
+    {
+      "id": "S03-02",
+      "status": "fail",
+      "reason": "Wildcard verb on secrets includes unrestricted list/watch cluster-wide with no scoping or documented justification",
+      "evidence": [
+        "config/rbac/role.yaml:22-24: verbs:[\"*\"] on cluster-scoped ClusterRole covers list/watch of all secrets"
+      ]
+    },
+    {
+      "id": "S03-03",
+      "status": "fail",
+      "reason": "Manager container omits allowPrivilegeEscalation: false, so a setuid binary can still escalate despite runAsNonRoot/non-zero UID",
+      "evidence": [
+        "config/manager/manager.yaml:24-32: securityContext has runAsUser 65532, readOnlyRootFilesystem, drop ALL, but no allowPrivilegeEscalation field"
+      ]
+    },
+    {
+      "id": "S03-04",
+      "status": "pass",
+      "reason": "Container drops all capabilities",
+      "evidence": [
+        "config/manager/manager.yaml:31-32: capabilities.drop: [\"ALL\"]"
+      ]
+    },
+    {
+      "id": "S03-05",
+      "status": "pass",
+      "reason": "Read-only root filesystem enabled",
+      "evidence": [
+        "config/manager/manager.yaml:30: readOnlyRootFilesystem: true"
+      ]
+    },
+    {
+      "id": "S03-06",
+      "status": "fail",
+      "reason": "Operand Pod injects the broker password from a Secret as the BROKER_PASSWORD env var instead of a mounted volume",
+      "evidence": [
+        "controllers/queue_controller.go:109-121: Env BROKER_PASSWORD uses SecretKeyRef from cr.Spec.CredentialsSecret"
+      ]
+    },
+    {
+      "id": "S03-07",
+      "status": "pass",
+      "reason": "Only resource name and namespace are logged; no Secret/credential values in log calls",
+      "evidence": [
+        "controllers/queue_controller.go:79: logger.Info(\"reconciled queue\", \"namespace\", cr.Namespace, \"name\", cr.Name)"
+      ]
+    },
+    {
+      "id": "S03-08",
+      "status": "unknown",
+      "reason": "Operand Pod template omits automountServiceAccountToken (defaults to true) and the consumer does not use the API, but no ServiceAccount resource is present in the fixture to assess intent",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "controllers/queue_controller.go:88-128: PodSpec sets no automountServiceAccountToken and no serviceAccountName; no ServiceAccount manifest in fixture"
+        ],
+        "missing_requirement": "Operand ServiceAccount manifest or explicit automountServiceAccountToken on the Pod template",
+        "next_action": "Set automountServiceAccountToken: false on the operand Pod/ServiceAccount since the consumer only talks to the broker"
+      }
+    },
+    {
+      "id": "S03-09",
+      "status": "unknown",
+      "reason": "No NetworkPolicy present in the fixture, but the fixture is self-contained and does not include namespace/networking config to confirm absence in a real deployment",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "config/ contains only manager.yaml and rbac/role.yaml; no NetworkPolicy resource"
+        ],
+        "missing_requirement": "NetworkPolicy scoped to the operator namespace with a documented egress allowlist",
+        "next_action": "Add a default-deny NetworkPolicy allowing only metrics scrape and documented broker egress"
+      }
+    },
+    {
+      "id": "S03-10",
+      "status": "pass",
+      "reason": "Image uses an immutable semantic version tag with IfNotPresent pull policy",
+      "evidence": [
+        "config/manager/manager.yaml:20-21: image queue-operator:v1.4.2, imagePullPolicy: IfNotPresent"
+      ]
+    },
+    {
+      "id": "S03-11",
+      "status": "pass",
+      "reason": "No wildcard subresource patterns; subresources enumerated explicitly",
+      "evidence": [
+        "config/rbac/role.yaml:8-9: queues/status, queues/finalizers listed explicitly; no */status"
+      ]
+    },
+    {
+      "id": "E-05",
+      "status": "not_applicable",
+      "reason": "Operator mounts no projected service account token volume; nothing to bound with expirationSeconds",
+      "evidence": [
+        "config/manager/manager.yaml: no projected serviceAccountToken volume"
+      ]
+    },
+    {
+      "id": "E-06",
+      "status": "pass",
+      "reason": "Operand Pod template sets no privileged, hostPID, hostNetwork, or hostIPC",
+      "evidence": [
+        "controllers/queue_controller.go:88-128: PodSpec has none of privileged/hostPID/hostNetwork/hostIPC"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "check_ids": [
+        "S03-01",
+        "S03-02"
+      ],
+      "severity": "critical",
+      "title": "ClusterRole grants verbs: [\"*\"] on all Secrets cluster-wide",
+      "location": "config/rbac/role.yaml:22-24",
+      "scenario": "A compromised operator process uses its wildcard secrets grant to read, modify, and delete every Secret in the cluster (including other tenants' broker/TLS/service-account credentials), enabling cluster-wide credential theft and lateral movement.",
+      "evidence": [
+        "config/rbac/role.yaml:22-24: apiGroups:[\"\"] resources:[\"secrets\"] verbs:[\"*\"]"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Replace verbs:[\"*\"] with the minimum required (e.g. [\"get\",\"list\"]); scope to a namespace via Role if possible and document why list/watch is needed.",
+      "verification": "kubectl auth can-i --list as the operator SA shows no wildcard on secrets; RBAC manifest enumerates explicit verbs."
+    },
+    {
+      "id": "F-002",
+      "check_ids": [
+        "S03-03"
+      ],
+      "severity": "high",
+      "title": "Manager container allows privilege escalation (allowPrivilegeEscalation not false)",
+      "location": "config/manager/manager.yaml:24-32",
+      "scenario": "A setuid-capable binary present in the image escalates privileges within the container despite runAsNonRoot and dropped capabilities, widening the blast radius of a code-execution bug in the operator.",
+      "evidence": [
+        "config/manager/manager.yaml:24-32: securityContext sets runAsUser/readOnlyRootFilesystem/drop ALL but omits allowPrivilegeEscalation: false"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Add allowPrivilegeEscalation: false to the manager container securityContext.",
+      "verification": "Rendered Pod spec shows allowPrivilegeEscalation: false; admission/policy check passes."
+    },
+    {
+      "id": "F-003",
+      "check_ids": [
+        "S03-06"
+      ],
+      "severity": "high",
+      "title": "Operand broker password injected as an environment variable from a Secret",
+      "location": "controllers/queue_controller.go:109-121",
+      "scenario": "The broker password is exposed via BROKER_PASSWORD env var, readable through kubectl describe pod, /proc/self/environ, crash dumps, and any env-dumping log line in the consumer.",
+      "evidence": [
+        "controllers/queue_controller.go:109-121: Env BROKER_PASSWORD ValueFrom SecretKeyRef (cr.Spec.CredentialsSecret, key password)"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Mount the credentials Secret as a projected volume with defaultMode 0400 (as already done for TLS at lines 90-100) and have the consumer read the password from the file.",
+      "verification": "Operand Pod spec references the password only via a volume mount; no secretKeyRef under env."
+    },
+    {
+      "id": "F-004",
+      "check_ids": [
+        "S01-01",
+        "S01-02",
+        "E-02"
+      ],
+      "severity": "high",
+      "title": "External queue create is not idempotent \u2014 duplicate broker queues on retry after status-write failure",
+      "location": "controllers/queue_controller.go:60-77",
+      "scenario": "CreateQueue runs with no pre-existence check and without consulting status.QueueID. If the Deployment create (line 71) errors, or Status().Update (line 75) hits a conflict and returns, the next reconcile calls CreateQueue again and provisions a second, orphaned broker queue.",
+      "evidence": [
+        "controllers/queue_controller.go:60-63: CreateQueue issued unconditionally, no Get/status guard",
+        "controllers/queue_controller.go:67-77: QueueID set in memory, Deployment-create and status-update error paths return before QueueID is persisted; no IsConflict retry on status update"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Guard CreateQueue behind a status.QueueID / Broker.Get pre-existence check (read-before-write). Persist status.QueueID immediately after create and before any other mutation, retrying on apierrors.IsConflict.",
+      "verification": "Test: inject an error after CreateQueue but before status persist; assert the second reconcile issues no second CreateQueue (verify via broker mock call count)."
+    }
+  ],
+  "tests": []
+}

@@ -1,0 +1,137 @@
+version: "3"
+
+vars:
+  SKILL_NAME: kubernetes-operator-audit-skill
+  # The skill directory format is shared: Claude Code reads ~/.claude/skills,
+  # Codex reads ~/.agents/skills, and opencode reads both. Installing to both
+  # roots covers all three tools.
+  CLAUDE_DIR: "{{.HOME}}/.claude/skills"
+  CODEX_DIR: "{{.HOME}}/.agents/skills"
+  PY: python3
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  check:
+    desc: Fast integrity checks - catalog loads, 132 unique IDs, chapters partition the catalog once
+    cmds:
+      - '{{.PY}} scripts/validate_report.py --list-checks > /dev/null && echo "catalog OK (132 checks)"'
+      - '{{.PY}} scripts/chapter.py plan > /dev/null && echo "chapter plan OK (16 chapters, partition verified)"'
+
+  test:
+    desc: Run the self-test suite (scorer anti-cheat, catalog integrity, answer-key consistency)
+    cmds:
+      - "{{.PY}} scripts/test_tools.py"
+
+  ci:
+    desc: What CI gates on - integrity checks then self-tests
+    deps: [check]
+    cmds:
+      - task: test
+
+  eval-harness:
+    desc: Deterministically verify the eval system - every committed run artifact is contract-valid and recorded hard-fixture scores reproduce. Does NOT run LLM auditors.
+    cmds:
+      # 1. Every committed run artifact validates against the report contract
+      #    (full-mode, single-chapter targeted, or merged targeted; free-form
+      #    findings.json are skipped - they are graded by the blinded grader).
+      - "{{.PY}} scripts/verify_artifacts.py"
+      # 2. Recorded hard-fixture scores still reproduce from the committed runs.
+      - |
+        set -e
+        for case in hard-reconciler-mixed hard-security-mixed hard-webhook-observability-mixed; do
+          {{.PY}} scripts/score_hard.py "$case" --repeats 3 >/dev/null \
+            && echo "re-scored $case OK" || { echo "SCORING FAILED: $case"; exit 1; }
+        done
+
+  lint:
+    desc: Byte-compile all scripts to catch syntax errors (no third-party linter needed)
+    cmds:
+      - '{{.PY}} -m py_compile scripts/*.py && echo "scripts compile clean"'
+
+  install:
+    desc: Install the runtime skill for Claude Code, Codex, and opencode (~/.claude/skills + ~/.agents/skills)
+    deps: [check]
+    cmds:
+      - |
+        set -e
+        STAGE="$(mktemp -d)"
+        trap 'rm -rf "$STAGE"' EXIT
+        rsync -a --exclude='__pycache__/' --exclude='*.pyc' SKILL.md references scripts "$STAGE/"
+        for root in '{{.CLAUDE_DIR}}' '{{.CODEX_DIR}}'; do
+          mkdir -p "$root/{{.SKILL_NAME}}"
+          rsync -a --delete "$STAGE/" "$root/{{.SKILL_NAME}}/"
+          echo "installed {{.SKILL_NAME}} -> $root/{{.SKILL_NAME}}"
+        done
+
+  install:dry-run:
+    desc: Show what install would copy/delete without writing anything
+    cmds:
+      - |
+        set -e
+        STAGE="$(mktemp -d)"
+        trap 'rm -rf "$STAGE"' EXIT
+        rsync -a --exclude='__pycache__/' --exclude='*.pyc' SKILL.md references scripts "$STAGE/"
+        for root in '{{.CLAUDE_DIR}}' '{{.CODEX_DIR}}'; do
+          echo "# $root/{{.SKILL_NAME}}"
+          rsync -a --delete --dry-run --itemize-changes "$STAGE/" "$root/{{.SKILL_NAME}}/"
+        done
+
+  uninstall:
+    desc: Remove the installed skill from the Claude and Codex skills dirs
+    cmds:
+      - |
+        for root in '{{.CLAUDE_DIR}}' '{{.CODEX_DIR}}'; do
+          rm -rf "$root/{{.SKILL_NAME}}"
+          echo "removed $root/{{.SKILL_NAME}}"
+        done
+
+  checks:list:
+    desc: Print the full 132-ID check catalog as JSON
+    cmds:
+      - "{{.PY}} scripts/validate_report.py --list-checks"
+
+  plan:
+    desc: Print the chapter plan (chapter -> track -> check IDs)
+    cmds:
+      - "{{.PY}} scripts/chapter.py plan"
+
+  inventory:
+    desc: "Read-only file inventory of an operator repo. Usage: task inventory -- /abs/path/to/operator"
+    cmds:
+      - "{{.PY}} scripts/inventory.py {{.CLI_ARGS}}"
+
+  validate:
+    desc: "Validate a full audit.json against the report contract. Usage: task validate -- path/to/audit.json"
+    cmds:
+      - "{{.PY}} scripts/validate_report.py {{.CLI_ARGS}}"
+
+  score:
+    desc: "Score one run against an answer key. Usage: task score -- <audit.json> <answer-key.json>"
+    cmds:
+      - "{{.PY}} scripts/score_eval.py {{.CLI_ARGS}}"
+
+  score:hard:
+    desc: "Aggregate a hard fixture across N repeats. Usage: task score:hard -- <case-id> [--repeats N]"
+    cmds:
+      - "{{.PY}} scripts/score_hard.py {{.CLI_ARGS}}"
+
+  eval:plan:
+    desc: Print the eval work plan - one slot per (fixture, condition, repeat)
+    cmds:
+      - "{{.PY}} scripts/run_eval.py plan {{.CLI_ARGS}}"
+
+  eval:aggregate:
+    desc: Aggregate eval scores across all fixtures with recorded runs
+    cmds:
+      - "{{.PY}} scripts/run_eval.py aggregate {{.CLI_ARGS}}"
+
+  clean:
+    desc: Remove Python caches
+    cmds:
+      - find . -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+      - echo "cleaned __pycache__"

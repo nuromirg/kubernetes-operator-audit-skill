@@ -1,0 +1,118 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/kb-finalizer-order",
+    "revision": "working-tree",
+    "mode": "targeted",
+    "chapter": 3,
+    "check_ids": [
+      "K03-01",
+      "K03-02",
+      "K03-03",
+      "K03-04",
+      "K03-05",
+      "K03-06",
+      "K03-07"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Static-only review of a synthetic, non-buildable fixture (single file controllers/tunnel_controller.go). RBAC, ownership, status wiring, external client, and watch config declared out of scope per FIXTURE.md."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K03-01",
+      "status": "fail",
+      "reason": "External tunnel is created before the finalizer is added and persisted; a crash between CreateTunnel and the finalizer Update orphans the tunnel permanently.",
+      "evidence": [
+        "controllers/tunnel_controller.go:51-53: r.VPN.CreateTunnel(ctx, tunnelName, ...) runs first",
+        "controllers/tunnel_controller.go:55-58: controllerutil.AddFinalizer then r.Update happen only after the external resource exists"
+      ]
+    },
+    {
+      "id": "K03-02",
+      "status": "pass",
+      "reason": "DeletionTimestamp is checked at the top of Reconcile, immediately after Get and before any create/update work; deletion branches straight to cleanup.",
+      "evidence": [
+        "controllers/tunnel_controller.go:36: if !tunnel.DeletionTimestamp.IsZero() guards the cleanup path before the create block at line 51"
+      ]
+    },
+    {
+      "id": "K03-03",
+      "status": "fail",
+      "reason": "Teardown error is discarded, then the finalizer is removed and persisted regardless; a failed DeleteTunnel is treated as success and orphans the external tunnel.",
+      "evidence": [
+        "controllers/tunnel_controller.go:40: _ = r.VPN.DeleteTunnel(ctx, tunnelName) discards the error",
+        "controllers/tunnel_controller.go:41-44: RemoveFinalizer and r.Update proceed unconditionally"
+      ]
+    },
+    {
+      "id": "K03-04",
+      "status": "pass",
+      "reason": "The fail condition (cleanup returns a 404/NotFound error that blocks finalizer removal and leaves the CR Terminating forever) is not met: the teardown result is discarded, so no error from DeleteTunnel ever blocks finalizer removal. The error-swallowing defect is captured under K03-03.",
+      "evidence": [
+        "controllers/tunnel_controller.go:40: DeleteTunnel error is discarded, so a 404 cannot wedge the CR in Terminating"
+      ]
+    },
+    {
+      "id": "K03-05",
+      "status": "pass",
+      "reason": "Finalizer name is a fully qualified domain-prefixed string literal.",
+      "evidence": [
+        "controllers/tunnel_controller.go:16: const tunnelFinalizer = \"net.example.com/tunnel\""
+      ]
+    },
+    {
+      "id": "K03-06",
+      "status": "not_applicable",
+      "reason": "Operator derives the external tunnel name deterministically from the CR UID and never discovers or adopts pre-existing resources by label selector; adoption checks are exempt per the check's applicability note and FIXTURE.md.",
+      "evidence": [
+        "controllers/tunnel_controller.go:34: tunnelName := fmt.Sprintf(\"tunnel-%s\", tunnel.UID) \u2014 unique per CR, no label-based discovery or adoption"
+      ]
+    },
+    {
+      "id": "K03-07",
+      "status": "not_applicable",
+      "reason": "The operator sets no owner references at all; there are no ctrl.SetControllerReference calls and it creates only an external (non-Kubernetes) tunnel, so cross-namespace owner-reference concerns do not arise.",
+      "evidence": [
+        "controllers/tunnel_controller.go:1-72: no ctrl.SetControllerReference call anywhere; external resource managed via finalizer, not owner references"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH11-F001",
+      "check_ids": [
+        "K03-01"
+      ],
+      "severity": "high",
+      "title": "Finalizer added after external tunnel creation \u2014 crash orphans the tunnel",
+      "location": "controllers/tunnel_controller.go:51-58",
+      "scenario": "CreateTunnel succeeds at line 51; the operator crashes before r.Update at line 56 persists the finalizer. On restart the CR has no finalizer, so deleting the CR removes it with no cleanup registered and the external VPN tunnel is leaked permanently.",
+      "evidence": [
+        "controllers/tunnel_controller.go:51-53: external tunnel created first",
+        "controllers/tunnel_controller.go:55-58: finalizer added and persisted only afterward"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Add and persist the finalizer first (AddFinalizer + r.Update, returning to requeue), then create the external tunnel on the next reconcile once the finalizer is durable.",
+      "verification": "Test: inject a crash/return between CreateTunnel and the finalizer Update; verify the next reconcile does not proceed without a persisted finalizer and that CR deletion still triggers teardown."
+    },
+    {
+      "id": "CH11-F002",
+      "check_ids": [
+        "K03-03"
+      ],
+      "severity": "high",
+      "title": "Teardown error swallowed before finalizer removal \u2014 failed cleanup orphans the tunnel",
+      "location": "controllers/tunnel_controller.go:40-44",
+      "scenario": "DeleteTunnel fails (transient API error) at line 40; the error is discarded, RemoveFinalizer runs at line 41 and r.Update persists it at line 42. The CR disappears while the external tunnel remains, with no retry.",
+      "evidence": [
+        "controllers/tunnel_controller.go:40: _ = r.VPN.DeleteTunnel(...) ignores the error",
+        "controllers/tunnel_controller.go:41-44: finalizer removed and persisted unconditionally"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Capture the teardown error: if err := r.VPN.DeleteTunnel(ctx, tunnelName); err != nil { return ctrl.Result{}, err }. Only remove the finalizer after teardown is confirmed (treating NotFound/404 as success).",
+      "verification": "Test: make DeleteTunnel return a transient error; verify the finalizer is NOT removed and reconcile requeues; then make it succeed and verify the finalizer is removed."
+    }
+  ],
+  "tests": []
+}

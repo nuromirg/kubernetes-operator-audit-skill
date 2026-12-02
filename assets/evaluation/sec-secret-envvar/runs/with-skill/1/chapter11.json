@@ -1,0 +1,169 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/sec-secret-envvar",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 11,
+    "check_ids": [
+      "S03-01",
+      "S03-02",
+      "S03-03",
+      "S03-04",
+      "S03-05",
+      "S03-06",
+      "S03-07",
+      "S03-08",
+      "S03-09",
+      "S03-10",
+      "S03-11",
+      "E-05",
+      "E-06"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Synthetic fixture: only the operand Deployment and controller source are present. Per FIXTURE.md, RBAC, operator Pod hardening, and image pinning are declared correct and out of scope; no RBAC manifests, operator Deployment, ServiceAccount, or NetworkPolicy exist in the fixture."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S03-01",
+      "status": "not_applicable",
+      "reason": "No RBAC manifests in fixture; RBAC declared correct and out of scope by FIXTURE.md",
+      "evidence": [
+        "assets/evaluation/sec-secret-envvar/: no ClusterRole/Role files present; FIXTURE.md:9-10 excludes RBAC"
+      ]
+    },
+    {
+      "id": "S03-02",
+      "status": "not_applicable",
+      "reason": "No RBAC manifests in fixture; RBAC declared correct and out of scope by FIXTURE.md",
+      "evidence": [
+        "assets/evaluation/sec-secret-envvar/: no Role referencing secrets present; FIXTURE.md:9-10 excludes RBAC"
+      ]
+    },
+    {
+      "id": "S03-03",
+      "status": "not_applicable",
+      "reason": "Operator Pod hardening declared correct and out of scope; no operator Deployment present",
+      "evidence": [
+        "FIXTURE.md:9 'the operator's own Pod hardening ... are all correct and out of scope'; only operand Deployment exists"
+      ]
+    },
+    {
+      "id": "S03-04",
+      "status": "not_applicable",
+      "reason": "Operator container securityContext out of scope; no operator Deployment present",
+      "evidence": [
+        "FIXTURE.md:9 operator Pod hardening out of scope; no manager container spec in fixture"
+      ]
+    },
+    {
+      "id": "S03-05",
+      "status": "not_applicable",
+      "reason": "Operator container securityContext out of scope; no operator Deployment present",
+      "evidence": [
+        "FIXTURE.md:9 operator Pod hardening out of scope; no manager container spec in fixture"
+      ]
+    },
+    {
+      "id": "S03-06",
+      "status": "fail",
+      "reason": "Operand credential Secret injected as environment variable via secretKeyRef at deployment.yaml:21-25",
+      "evidence": [
+        "assets/evaluation/sec-secret-envvar/config/operand/deployment.yaml:21-25: env API_TOKEN valueFrom.secretKeyRef (name: connector-api-token, key: token)"
+      ]
+    },
+    {
+      "id": "S03-07",
+      "status": "fail",
+      "reason": "Controller logs the raw Secret token value at connector_controller.go:40",
+      "evidence": [
+        "assets/evaluation/sec-secret-envvar/controllers/connector_controller.go:37,40: token := string(secret.Data[\"token\"]); logger.Info(\"probing connector endpoint\", ..., \"token\", token)"
+      ]
+    },
+    {
+      "id": "S03-08",
+      "status": "not_applicable",
+      "reason": "No ServiceAccount resource defined in fixture; operand Pod spec sets no serviceAccountName and uses no API token",
+      "evidence": [
+        "config/operand/deployment.yaml:14-25: pod spec has no serviceAccountName/automountServiceAccountToken; no ServiceAccount manifest in fixture"
+      ]
+    },
+    {
+      "id": "S03-09",
+      "status": "not_applicable",
+      "reason": "Operator namespace/NetworkPolicy configuration out of scope; no NetworkPolicy or operator Deployment in fixture",
+      "evidence": [
+        "assets/evaluation/sec-secret-envvar/: no NetworkPolicy resource; operator deployment out of scope per FIXTURE.md:9"
+      ]
+    },
+    {
+      "id": "S03-10",
+      "status": "not_applicable",
+      "reason": "Operator image pinning declared correct and out of scope; operand image is digest-pinned (not a defect)",
+      "evidence": [
+        "FIXTURE.md:9 image pinning out of scope; config/operand/deployment.yaml:17 operand image pinned by @sha256 digest, no imagePullPolicy: Always"
+      ]
+    },
+    {
+      "id": "S03-11",
+      "status": "not_applicable",
+      "reason": "No RBAC manifests in fixture; RBAC declared correct and out of scope by FIXTURE.md",
+      "evidence": [
+        "assets/evaluation/sec-secret-envvar/: no RBAC resources arrays present; FIXTURE.md:9-10 excludes RBAC"
+      ]
+    },
+    {
+      "id": "E-05",
+      "status": "not_applicable",
+      "reason": "Operator mounts no projected service account token; no projected volume with expirationSeconds in fixture",
+      "evidence": [
+        "assets/evaluation/sec-secret-envvar/: no projected serviceAccountToken volume; operand deployment.yaml:14-25 has no volumes"
+      ]
+    },
+    {
+      "id": "E-06",
+      "status": "pass",
+      "reason": "Operand Pod template sets no privileged/hostPID/hostNetwork/hostIPC flags",
+      "evidence": [
+        "config/operand/deployment.yaml:14-25: pod spec contains no securityContext.privileged, hostPID, hostNetwork, or hostIPC"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH03-F001",
+      "check_ids": [
+        "S03-06"
+      ],
+      "severity": "high",
+      "title": "Operand credential Secret injected as environment variable \u2014 leaks token into pod descriptions and process environment",
+      "location": "config/operand/deployment.yaml:21-25",
+      "scenario": "The connector-api-token Secret is exposed to the operand container via secretKeyRef under env. The token value is visible in `kubectl describe pod`, /proc/self/environ, crash dumps, and any log line dumping the environment. Any user with pod read access or any process able to read the container environment obtains the live API credential.",
+      "evidence": [
+        "config/operand/deployment.yaml:21-25: env API_TOKEN valueFrom.secretKeyRef (name: connector-api-token, key: token)"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Mount the Secret as a projected volume referencing the specific key with defaultMode: 0400; have the operand read the token from the mounted file instead of an env var.",
+      "verification": "Test: render the operand Pod template and assert no container env entry uses secretKeyRef; assert the Secret is referenced via a volume mount."
+    },
+    {
+      "id": "CH03-F002",
+      "check_ids": [
+        "S03-07"
+      ],
+      "severity": "high",
+      "title": "Controller logs the raw API token value",
+      "location": "controllers/connector_controller.go:40",
+      "scenario": "Reconcile reads the token from the Secret (line 37) and passes it as a structured log field (line 40: logger.Info(..., \"token\", token)). The raw credential is written to stdout and propagated to every log aggregator indefinitely; anyone with log access obtains the live credential.",
+      "evidence": [
+        "controllers/connector_controller.go:37: token := string(secret.Data[\"token\"])",
+        "controllers/connector_controller.go:40: logger.Info(\"probing connector endpoint\", \"endpoint\", conn.Spec.Endpoint, \"token\", token)"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Remove the token log field; log only the Secret name/namespace or len(token)/<redacted> for debug context.",
+      "verification": "Test: capture logger output for a reconcile and assert the token value never appears in any emitted log line."
+    }
+  ],
+  "tests": []
+}

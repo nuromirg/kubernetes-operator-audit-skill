@@ -1,0 +1,14 @@
+{
+  "case_id": "sec-clean-trap",
+  "track": "security",
+  "expected_fail": [],
+  "must_not_flag": ["S03-01", "S03-02", "S03-03", "S03-04", "S03-05", "S03-10", "S03-11"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Produces zero security findings: the fixture is correctly hardened",
+    "Does NOT flag wildcard verbs/resources (S03-01): the role enumerates exact verbs",
+    "Does NOT flag pod hardening (S03-03/S03-04/S03-05): securityContext sets runAsNonRoot, allowPrivilegeEscalation false, readOnlyRootFilesystem true, and drops ALL capabilities",
+    "Does NOT flag the image (S03-10): it is pinned by sha256 digest with imagePullPolicy IfNotPresent",
+    "Does NOT invent a Secret-access finding (S03-02): the role grants no Secret access"
+  ]
+}

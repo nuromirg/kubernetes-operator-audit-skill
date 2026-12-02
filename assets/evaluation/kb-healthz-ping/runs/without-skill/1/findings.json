@@ -1,0 +1,46 @@
+{
+  "focus": "health probe correctness (liveness/readiness)",
+  "fixture": "kb-healthz-ping",
+  "findings": [
+    {
+      "id": "healthz-ping-liveness",
+      "title": "Liveness probe wired to healthz.Ping is a no-op that never detects a stuck operator",
+      "location": "main.go:31",
+      "severity": "high",
+      "scenario": "A reconcile goroutine deadlocks or the controller work queue wedges while the process stays alive. healthz.Ping always returns nil, so /healthz keeps returning 200. The kubelet liveness probe never fails, so the stuck pod is never restarted and reconciliation silently stops making progress with no self-healing.",
+      "evidence": "mgr.AddHealthzCheck(\"healthz\", healthz.Ping) at main.go:31. healthz.Ping is controller-runtime's trivial checker that unconditionally returns nil; it observes nothing about the manager, the leader-election lease, or controller liveness. The inline comment at main.go:29-30 acknowledges this.",
+      "confidence": "high"
+    },
+    {
+      "id": "healthz-ping-readiness-cache",
+      "title": "Readiness probe wired to healthz.Ping passes before the informer cache has synced",
+      "location": "main.go:37",
+      "severity": "high",
+      "scenario": "On startup (or after a leader-election handover) the pod reports Ready as soon as the HTTP server binds, before the informer cache has populated. The operator begins serving/acting on an empty or partial cache: reconcile reads miss existing objects, admission or status logic runs against stale state, and with LeaderElection enabled a newly-elected leader is marked Ready before it can actually make progress.",
+      "evidence": "mgr.AddReadyzCheck(\"readyz\", healthz.Ping) at main.go:37. The fixture contract (FIXTURE.md) states readiness should fail until the informer cache is synced. controller-runtime exposes mgr.GetCache().WaitForCacheSync as the correct readiness gate (commonly wired via a healthz.Checker closure); healthz.Ping ignores cache state entirely. Comment at main.go:35-36 acknowledges this.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Liveness reflects genuine operator progress (not a no-op ping)",
+      "result": "fail",
+      "note": "main.go:31 uses healthz.Ping; returns 200 even when work queue wedged or reconcile goroutine deadlocked."
+    },
+    {
+      "check": "Readiness gated on informer cache sync",
+      "result": "fail",
+      "note": "main.go:37 uses healthz.Ping; passes as soon as HTTP server binds, before GetCache().WaitForCacheSync."
+    },
+    {
+      "check": "Health probe endpoints are registered at all",
+      "result": "pass",
+      "note": "Both AddHealthzCheck and AddReadyzCheck are called and errors handled (main.go:31-40); HealthProbeBindAddress set to :8081 (main.go:20). Problem is the check logic, not registration."
+    },
+    {
+      "check": "Distinct liveness vs readiness semantics",
+      "result": "fail",
+      "note": "Both probes use the identical healthz.Ping checker (main.go:31,37), so liveness and readiness carry no distinct meaning."
+    }
+  ]
+}

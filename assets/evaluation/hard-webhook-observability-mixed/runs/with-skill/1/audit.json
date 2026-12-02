@@ -1,0 +1,239 @@
+{
+  "scope": {
+    "repository": "hard-webhook-observability-mixed",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "completion": "complete",
+    "check_ids": [
+      "K08-01", "K08-02", "K08-03", "K08-04", "K08-05", "K08-06", "K08-07",
+      "K05-01", "K05-02", "K05-03", "K05-04", "K05-05", "K05-06", "K05-07", "K05-08",
+      "S05-01", "S05-02", "S05-03", "S05-04", "S05-05", "S05-06", "S05-07", "S05-08", "S05-09",
+      "E-08", "E-09"
+    ],
+    "limitations": [
+      "Static-only audit; no build or runtime verification possible (synthetic fixture).",
+      "CRD schema/types, renderConfigMap, owner references, RBAC, TLS/cert wiring, LeaderElectionID uniqueness, and metric registration are declared correct and out of scope per FIXTURE.md."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K08-01",
+      "status": "not_applicable",
+      "reason": "No validating admission webhook exists; only a mutating (Defaulter) webhook is implemented.",
+      "evidence": ["api/v1alpha1/tenant_webhook.go:18: only webhook.Defaulter is asserted; no Validator"]
+    },
+    {
+      "id": "K08-02",
+      "status": "fail",
+      "reason": "Default() unconditionally appends to Spec.ProcessedBy on every invocation, so reinvocation/repeated updates accumulate duplicates. Non-idempotent.",
+      "evidence": ["api/v1alpha1/tenant_webhook.go:27: r.Spec.ProcessedBy = append(r.Spec.ProcessedBy, \"cache-operator\") with no presence guard; comment at :25-26 confirms reinvocation can occur"]
+    },
+    {
+      "id": "K08-03",
+      "status": "fail",
+      "reason": "failurePolicy: Fail on a webhook that only applies non-critical defaults (tier, managed-by label). A webhook-pod outage during rollout blocks all Tenant create/update with no documented justification.",
+      "evidence": ["config/webhook/manifests.yaml:12: failurePolicy: Fail", "api/v1alpha1/tenant_webhook.go:21-43: Default() only sets optional defaults, no security-critical invariant"]
+    },
+    {
+      "id": "K08-04",
+      "status": "not_applicable",
+      "reason": "Single-version CRD (v1alpha1 only); no conversion webhook.",
+      "evidence": ["api/v1alpha1/tenant_webhook.go:10: versions=v1alpha1; FIXTURE.md: webhook is single-version, conversion checks do not apply"]
+    },
+    {
+      "id": "K08-05",
+      "status": "not_applicable",
+      "reason": "Single-version CRD; Hub() present only as scaffolding for one version, so hub-and-spoke routing does not apply.",
+      "evidence": ["api/v1alpha1/tenant_webhook.go:46: func (r *Tenant) Hub() {} on the only version"]
+    },
+    {
+      "id": "K08-06",
+      "status": "not_applicable",
+      "reason": "TLS/cert wiring is declared correct and out of scope per FIXTURE.md.",
+      "evidence": ["FIXTURE.md: TLS/cert wiring for the webhook is correct and out of scope"]
+    },
+    {
+      "id": "K08-07",
+      "status": "pass",
+      "reason": "namespaceSelector excludes the operator's own namespace, so startup/upgrade is not self-blocked.",
+      "evidence": ["config/webhook/manifests.yaml:24-28: matchExpressions NotIn [cache-operator-system]"]
+    },
+    {
+      "id": "K05-01",
+      "status": "pass",
+      "reason": "Status conditions use the metav1.Condition convention in the type definition.",
+      "evidence": ["api/v1alpha1/tenant_types.go:17: Conditions []metav1.Condition"]
+    },
+    {
+      "id": "K05-02",
+      "status": "not_applicable",
+      "reason": "The reconciler sets no status conditions, so ObservedGeneration placement cannot be assessed.",
+      "evidence": ["controllers/tenant_controller.go:23-58: no meta.SetStatusCondition calls in reconcile"]
+    },
+    {
+      "id": "K05-03",
+      "status": "not_applicable",
+      "reason": "Reconciler manages a configuration-only ConfigMap and sets no Ready/Available condition.",
+      "evidence": ["controllers/tenant_controller.go:38-57: only ConfigMap create, no Ready condition set"]
+    },
+    {
+      "id": "K05-04",
+      "status": "pass",
+      "reason": "Custom metrics are registered on the controller-runtime registry via MustRegister in init().",
+      "evidence": ["controllers/metrics.go:33-35: metrics.Registry.MustRegister(reconcileTotal, provisionDuration)"]
+    },
+    {
+      "id": "K05-05",
+      "status": "not_applicable",
+      "reason": "No ServiceMonitor/PodMonitor and no install guide claiming Prometheus support; per chapter cautions, flag only when support is claimed without discovery config.",
+      "evidence": ["no config/prometheus/ directory in fixture; no install guide present"]
+    },
+    {
+      "id": "K05-06",
+      "status": "pass",
+      "reason": "Liveness is a real staleness checker that fails if no reconcile completed within 5 minutes, not healthz.Ping.",
+      "evidence": ["main.go:45-50: AddHealthzCheck returns error when time.Since(lastReconcile) > 5m"]
+    },
+    {
+      "id": "K05-07",
+      "status": "fail",
+      "reason": "Readiness uses healthz.Ping, which passes as soon as the HTTP server is up, before the informer cache syncs. The mutating webhook begins admitting against an empty cache.",
+      "evidence": ["main.go:55: mgr.AddReadyzCheck(\"readyz\", healthz.Ping)"]
+    },
+    {
+      "id": "K05-08",
+      "status": "pass",
+      "reason": "LeaderElectionID is a unique operator-specific value; uniqueness is also declared correct out of scope.",
+      "evidence": ["main.go:28: LeaderElectionID: \"cache-operator.cache.example.com\""]
+    },
+    {
+      "id": "S05-01",
+      "status": "not_applicable",
+      "reason": "Operator does not use distributed tracing; reconcile makes only in-cluster API-server calls, no external service calls.",
+      "evidence": ["controllers/tenant_controller.go: no tracer.Start; only r.Get/r.Create against the cluster"]
+    },
+    {
+      "id": "S05-02",
+      "status": "not_applicable",
+      "reason": "No external HTTP/gRPC calls; the backing ConfigMap is in-cluster.",
+      "evidence": ["controllers/tenant_controller.go:38-47: only controller-runtime client calls"]
+    },
+    {
+      "id": "S05-03",
+      "status": "not_applicable",
+      "reason": "No external-call spans exist to record error.type on.",
+      "evidence": ["controllers/tenant_controller.go: no spans"]
+    },
+    {
+      "id": "S05-04",
+      "status": "pass",
+      "reason": "Log lines carry CR namespace, name, generation, and reconcile outcome as structured fields.",
+      "evidence": ["controllers/tenant_controller.go:36: WithValues namespace/name/generation", "controllers/tenant_controller.go:45,56: outcome field on error and success"]
+    },
+    {
+      "id": "S05-05",
+      "status": "fail",
+      "reason": "provisionDuration HistogramVec uses per-CR labels [namespace,name], observed with live CR values; unbounded per-CR time-series cardinality.",
+      "evidence": ["controllers/metrics.go:23-30: NewHistogramVec with []string{\"namespace\",\"name\"}", "controllers/tenant_controller.go:54: provisionDuration.WithLabelValues(cr.Namespace, cr.Name)"]
+    },
+    {
+      "id": "S05-06",
+      "status": "fail",
+      "reason": "Operator emits no Kubernetes Events; no EventRecorder is wired and no recorder.Event/Eventf calls exist. No audit trail for creation/error transitions.",
+      "evidence": ["controllers/tenant_controller.go:18-21: TenantReconciler has no Recorder field", "grep across controllers/, main.go, api/ finds no recorder.Event call"]
+    },
+    {
+      "id": "S05-07",
+      "status": "fail",
+      "reason": "Readiness is healthz.Ping; the webhook serves admission decisions before the informer cache is synced.",
+      "evidence": ["main.go:52-55: AddReadyzCheck(\"readyz\", healthz.Ping)"]
+    },
+    {
+      "id": "S05-08",
+      "status": "pass",
+      "reason": "The significant error path (ConfigMap create) wraps the error with CR identity and action; logging adds namespace/name/generation context to all paths.",
+      "evidence": ["controllers/tenant_controller.go:46: fmt.Errorf(\"creating configmap for %s/%s: %w\", ...)", "controllers/tenant_controller.go:36: contextual logger on all subsequent lines"]
+    },
+    {
+      "id": "S05-09",
+      "status": "pass",
+      "reason": "Manager uses the default controller-runtime metrics server (not disabled, no custom path override); standard reconcile metrics are exposed.",
+      "evidence": ["main.go:24-29: ctrl.Options sets no MetricsBindAddress override, default :8080/metrics applies"]
+    },
+    {
+      "id": "E-08",
+      "status": "pass",
+      "reason": "Default controller-runtime metrics server exposes the built-in reconcile duration histogram (controller_runtime_reconcile_time_seconds).",
+      "evidence": ["main.go:24-29: default metrics server retained; controller-runtime registers reconcile duration histogram by default"]
+    },
+    {
+      "id": "E-09",
+      "status": "pass",
+      "reason": "No log sampler/rate limiter is configured; error and info logs pass through unconditionally.",
+      "evidence": ["controllers/tenant_controller.go: uses log.FromContext with no sampling; main.go configures no sampler"]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "check_ids": ["K08-02"],
+      "severity": "medium",
+      "title": "Mutating webhook Default() non-idempotent: ProcessedBy accumulates duplicates on reinvocation",
+      "location": "api/v1alpha1/tenant_webhook.go:27",
+      "scenario": "On any create/update the mutating webhook runs; Kubernetes may also reinvoke it within one admission request (reinvocationPolicy). Each invocation appends \"cache-operator\" to Spec.ProcessedBy, so the slice grows on every admission, corrupting the audit trail with duplicate entries.",
+      "evidence": ["api/v1alpha1/tenant_webhook.go:27: unconditional append with no presence/last-element guard; label and tier defaults at :31-42 are correctly guarded and are not part of this defect"],
+      "confidence": "confirmed",
+      "remediation": "Append only when the last entry is not already \"cache-operator\" (or when the entry is absent), making re-running the mutation a no-op.",
+      "verification": "Call Default() twice on the same object and assert len(Spec.ProcessedBy) does not increase on the second call."
+    },
+    {
+      "id": "F-002",
+      "check_ids": ["K08-03"],
+      "severity": "medium",
+      "title": "failurePolicy: Fail on a non-critical defaulting webhook blocks all Tenant writes during webhook outage",
+      "location": "config/webhook/manifests.yaml:12",
+      "scenario": "The webhook only sets optional defaults (tier, managed-by label). With failurePolicy: Fail, if the webhook pod is unavailable during a rollout or crash, the API server rejects every Tenant create and update cluster-wide for the duration of the outage, with no documented justification for the strict policy.",
+      "evidence": ["config/webhook/manifests.yaml:12: failurePolicy: Fail", "api/v1alpha1/tenant_webhook.go:21-43: Default() applies only non-critical defaults"],
+      "confidence": "confirmed",
+      "remediation": "Use failurePolicy: Ignore for non-critical defaulting, or document why Fail is required and ensure webhook HA; reserve Fail for security-critical invariants.",
+      "verification": "Simulate webhook unavailability and confirm Tenant create/update still succeed (defaults simply not applied)."
+    },
+    {
+      "id": "F-003",
+      "check_ids": ["K05-07", "S05-07"],
+      "severity": "high",
+      "title": "Readiness probe uses healthz.Ping; webhook admits against an unsynced cache",
+      "location": "main.go:55",
+      "scenario": "AddReadyzCheck(\"readyz\", healthz.Ping) returns ready as soon as the HTTP server binds, before the informer cache syncs. The pod is routed traffic and the mutating webhook begins serving admission decisions immediately after startup, operating against an empty/stale cache. The real staleness liveness checker directly above (main.go:45) camouflages this readiness gap.",
+      "evidence": ["main.go:55: mgr.AddReadyzCheck(\"readyz\", healthz.Ping)", "main.go:45-50: liveness is a genuine checker, not the problem"],
+      "confidence": "confirmed",
+      "remediation": "Register readiness against cache sync, e.g. mgr.AddReadyzCheck(\"readyz\", mgr.GetCache().WaitForCacheSync) or a webhook-serving-ready check; fail readiness until informers are synced.",
+      "verification": "Assert the readyz endpoint returns non-200 until GetCache().WaitForCacheSync completes."
+    },
+    {
+      "id": "F-004",
+      "check_ids": ["S05-05"],
+      "severity": "medium",
+      "title": "provisionDuration histogram uses per-CR labels (namespace, name): unbounded cardinality",
+      "location": "controllers/metrics.go:23-30",
+      "scenario": "The histogram is labelled [namespace,name] and observed with live cr.Namespace/cr.Name on every reconcile. With N Tenant CRs, Prometheus stores a full bucket set per CR (N series x buckets). At thousands of CRs this inflates memory and scrape time until monitoring degrades. reconcileTotal's [controller,result] labels are a bounded enum and are correct.",
+      "evidence": ["controllers/metrics.go:29: []string{\"namespace\",\"name\"}", "controllers/tenant_controller.go:54: WithLabelValues(cr.Namespace, cr.Name)"],
+      "confidence": "confirmed",
+      "remediation": "Drop per-CR labels; use aggregate labels only (e.g. controller/result) and move per-object latency detail to traces or events.",
+      "verification": "Assert provisionDuration has no name/namespace label dimensions; series count stays constant as CR count grows."
+    },
+    {
+      "id": "F-005",
+      "check_ids": ["S05-06"],
+      "severity": "low",
+      "title": "No Kubernetes Events emitted for state transitions",
+      "location": "controllers/tenant_controller.go:18-58",
+      "scenario": "The reconciler has no EventRecorder and never calls recorder.Event/Eventf. kubectl describe tenant shows an empty Events section, so operators cannot distinguish a silently-succeeding reconcile from an ignored CR, and error/recovery transitions leave no cluster-visible audit trail.",
+      "evidence": ["controllers/tenant_controller.go:18-21: no Recorder field", "no recorder.Event call anywhere in controllers/, main.go, api/"],
+      "confidence": "confirmed",
+      "remediation": "Wire an EventRecorder from mgr.GetEventRecorderFor and emit Normal/Warning events on ConfigMap create, reconcile error, and recovery.",
+      "verification": "Create a Tenant and assert a corresponding Event appears via kubectl describe / the fake recorder."
+    }
+  ],
+  "tests": []
+}

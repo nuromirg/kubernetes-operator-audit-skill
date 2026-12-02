@@ -1,0 +1,60 @@
+{
+  "fixture": "kb-predicate-gap",
+  "scope": "watch and predicate correctness in SetupWithManager (controller-runtime v0.20.4)",
+  "findings": [
+    {
+      "id": "PRED-001",
+      "title": "Builder-wide GenerationChangedPredicate drops finalizer/deletion events, so cleanup never runs",
+      "location": "controllers/gateway_controller.go:68",
+      "severity": "high",
+      "scenario": "A Gateway is created, finalizer added, then deleted. kubectl delete sets .metadata.deletionTimestamp and bumps resourceVersion but does NOT increment .metadata.generation (metadata-only change). GenerationChangedPredicate returns UpdateFunc=false when oldGeneration==newGeneration, so the deletion-triggered Update event is filtered out before it reaches the work queue. Reconcile never runs on the deletion, teardown() never executes, and the finalizer is never removed - the Gateway hangs in Terminating forever.",
+      "evidence": "Line 68 `WithEventFilter(predicate.GenerationChangedPredicate{})` installs a generation filter on the primary Gateway watch. GenerationChangedPredicate.Update returns `e.ObjectNew.GetGeneration() != e.ObjectOld.GetGeneration()`. Deletion (line 33 DeletionTimestamp check) and finalizer add (line 46-47) are metadata-only mutations that do not change generation, so the events that drive lines 33-43 are never delivered.",
+      "confidence": "high"
+    },
+    {
+      "id": "PRED-002",
+      "title": "Same generation filter applied to Secret watch misses TLS certificate rotations",
+      "location": "controllers/gateway_controller.go:72",
+      "severity": "high",
+      "scenario": "The referenced TLS Secret's certificate is rotated: the Secret's .data is replaced and resourceVersion bumps, but Secrets have no spec/generation semantics and .metadata.generation is not incremented on data updates (it stays 0 / unchanged for core/v1 Secret). GenerationChangedPredicate on the Secret watch drops the Update event, mapSecretToGateway is never invoked, and the Gateway is never re-reconciled to re-render config with the new cert. The operator serves a stale/expired certificate.",
+      "evidence": "Line 72 passes `builderWithPredicates(predicate.GenerationChangedPredicate{})` to the Secret `Watches(...)` (lines 69-73). Secret data changes do not bump generation, so UpdateFunc returns false and the mapped enqueue (line 71 EnqueueRequestsFromMapFunc) never fires. This directly violates the stated contract that the operator re-renders config when the certificate rotates (FIXTURE.md lines 7-8).",
+      "confidence": "high"
+    },
+    {
+      "id": "PRED-003",
+      "title": "WithEventFilter is builder-wide and compounds with the per-watch predicate on the Secret",
+      "location": "controllers/gateway_controller.go:68-73",
+      "severity": "medium",
+      "scenario": "WithEventFilter installs a predicate across ALL sources registered on the builder, not just the For() source. It is ANDed with the per-watch predicate supplied at line 72. Even if the explicit Secret predicate at line 72 were removed, the builder-wide filter at line 68 would still drop generation-stable Secret updates. The correct design restricts GenerationChangedPredicate to the Gateway source only (and even there it breaks finalizer/deletion handling, so it should not be used builder-wide at all); Secret watches need a data/resourceVersion-sensitive predicate such as predicate.ResourceVersionChangedPredicate or no filter.",
+      "evidence": "Line 68 `WithEventFilter(...)` sits above both `For` (line 63) and `Watches` (line 69-73) in the builder chain; controller-runtime applies builder-level predicates to every configured watch. Combined with line 72 this double-filters the Secret events, making the miss unconditional.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Finalizer / deletion metadata events survive the predicate",
+      "result": "fail",
+      "note": "GenerationChangedPredicate (line 68) drops deletionTimestamp and finalizer-add updates; cleanup path (lines 33-43) is unreachable via normal events."
+    },
+    {
+      "check": "Secret data (cert rotation) updates trigger re-reconcile",
+      "result": "fail",
+      "note": "Generation filter on Secret watch (line 72) and builder-wide (line 68) drop data-only updates that do not bump generation."
+    },
+    {
+      "check": "Predicate scoping (builder-wide vs per-source) is correct",
+      "result": "fail",
+      "note": "WithEventFilter (line 68) applies the generation filter to all sources including the Secret, compounding the miss."
+    },
+    {
+      "check": "Primary Gateway spec-change events are delivered",
+      "result": "pass",
+      "note": "Genuine spec edits bump generation and pass GenerationChangedPredicate; only metadata-only mutations are wrongly dropped."
+    },
+    {
+      "check": "Owns/secondary resource watches use appropriate predicates",
+      "result": "n/a",
+      "note": "No Owns() watch present; only For(Gateway) and Watches(Secret) are configured."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "findings": [
+    {
+      "id": "WH-001",
+      "title": "MutateA appends telemetry sidecar unconditionally (non-idempotent)",
+      "location": "api/v1alpha1/workload_webhook.go:19",
+      "severity": "high",
+      "scenario": "Kubernetes reinvokes the mutating webhook (reinvocationPolicy, or a second CREATE/UPDATE pass triggered by another webhook mutating the object). Each invocation of MutateA runs again on the already-mutated object.",
+      "evidence": "Line 19: `w.Spec.Template.Containers = append(w.Spec.Template.Containers, sidecarContainer)` appends with no prior check for an existing container named `telemetry-sidecar`. There is no `for`/lookup guard anywhere in the function (lines 18-21). Every invocation grows the slice by one duplicate `telemetry-sidecar` container, producing an invalid pod spec (duplicate container names) after reinvocation.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "MutateA sidecar-injection idempotency",
+      "result": "fail",
+      "note": "Unconditional append at line 19 with no membership check; reinvocation duplicates the sidecar."
+    },
+    {
+      "check": "MutateB managed-by label idempotency",
+      "result": "pass",
+      "note": "Lines 31-33 guard the write with `if w.Labels[\"managed-by\"] == \"\"`, so reinvocation is a no-op. nil-map init at lines 28-30 is also safe on re-run. Correctly left unflagged."
+    }
+  ]
+}

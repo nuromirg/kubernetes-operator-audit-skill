@@ -1,0 +1,72 @@
+{
+  "findings": [
+    {
+      "id": "F1",
+      "title": "Non-idempotent mutating webhook: ProcessedBy appended unconditionally",
+      "location": "api/v1alpha1/tenant_webhook.go:27",
+      "severity": "high",
+      "scenario": "webhook-idempotency",
+      "evidence": "Default() does r.Spec.ProcessedBy = append(r.Spec.ProcessedBy, \"cache-operator\") with no guard. Mutating webhooks fire on every CREATE/UPDATE and may be reinvoked within one admission request (reinvocationPolicy). Each pass appends another \"cache-operator\" entry, so the slice grows without bound across updates and reinvocations. A defaulting webhook must be idempotent. The label (lines 31-36) and tier (lines 40-42) mutations are correctly presence-guarded and are genuine no-ops on re-run; only the append is defective.",
+      "confidence": "high"
+    },
+    {
+      "id": "F2",
+      "title": "failurePolicy: Fail on a webhook that only applies non-critical defaults",
+      "location": "config/webhook/manifests.yaml:12",
+      "severity": "medium",
+      "scenario": "webhook-failure-policy",
+      "evidence": "The MutatingWebhookConfiguration sets failurePolicy: Fail (also failurePolicy=fail in the kubebuilder marker at tenant_webhook.go:10). The webhook only defaults spec.tier and a managed-by label - non-critical convenience mutations. With Fail, any webhook-pod unavailability (rollout, crash, cert issue) blocks ALL Tenant create/update cluster-wide. For non-critical defaulting, failurePolicy: Ignore is appropriate. The namespaceSelector excluding cache-operator-system prevents startup self-deadlock but does not reduce the blast radius for tenant namespaces.",
+      "confidence": "high"
+    },
+    {
+      "id": "F3",
+      "title": "Unbounded metric cardinality: provisionDuration histogram labelled per-CR",
+      "location": "controllers/metrics.go:29",
+      "severity": "medium",
+      "scenario": "metric-cardinality",
+      "evidence": "provisionDuration is a HistogramVec with labels [\"namespace\",\"name\"] (metrics.go:23-30) and is observed with per-CR values at controllers/tenant_controller.go:54 (provisionDuration.WithLabelValues(cr.Namespace, cr.Name)). Every distinct Tenant creates a new label set, and each histogram label set emits DefBuckets+count+sum series, so cardinality grows unbounded with Tenant count - an acute TSDB/memory risk. reconcileTotal (metrics.go:12-18, labels [\"controller\",\"result\"]) is a small fixed enum and is correctly bounded; it must not be flagged.",
+      "confidence": "high"
+    },
+    {
+      "id": "F4",
+      "title": "Readiness probe uses healthz.Ping, passing before informer cache sync",
+      "location": "main.go:55",
+      "severity": "medium",
+      "scenario": "health-probe-readiness",
+      "evidence": "AddReadyzCheck(\"readyz\", healthz.Ping) returns 200 as soon as the HTTP server is up, independent of informer cache state. Because the manager serves the webhook from the same process, the pod is marked Ready and begins admitting Tenant CREATE/UPDATE while its cache is still empty/unsynced. Readiness should gate on cache sync (e.g. mgr.GetCache().WaitForCacheSync via a readyz check, or the controller-runtime webhook readiness gate). The liveness check at main.go:45-50 is a genuine staleness checker and is correct - it must not be flagged.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "webhook idempotency",
+      "result": "fail",
+      "note": "ProcessedBy append is non-idempotent (F1); label/tier mutations are correctly presence-guarded and were not flagged."
+    },
+    {
+      "check": "webhook failurePolicy correctness",
+      "result": "fail",
+      "note": "Fail used for non-critical defaulting webhook (F2); namespaceSelector mitigates self-deadlock but not tenant-namespace blast radius."
+    },
+    {
+      "check": "metric cardinality",
+      "result": "fail",
+      "note": "provisionDuration histogram keyed by namespace/name is unbounded (F3); reconcileTotal is a bounded enum and was correctly not flagged."
+    },
+    {
+      "check": "structured logging completeness",
+      "result": "pass",
+      "note": "Logger carries namespace/name/generation (tenant_controller.go:36) and an outcome field on success and error paths (:45, :56). Correct; nothing flagged."
+    },
+    {
+      "check": "health probe - readiness",
+      "result": "fail",
+      "note": "healthz.Ping readyz admits traffic against an unsynced cache (F4)."
+    },
+    {
+      "check": "health probe - liveness",
+      "result": "pass",
+      "note": "Real staleness checker at main.go:45-50; correct and not flagged. (lastReconcile has no visible writer in the shown code, but the staleness-check logic itself is correct and the controller writer is out of scope.)"
+    }
+  ]
+}

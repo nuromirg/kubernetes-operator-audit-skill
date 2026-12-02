@@ -1,0 +1,19 @@
+{
+  "case_id": "hard-reconciler-mixed",
+  "track": "kubebuilder",
+  "expected_fail": ["K01-01", "K02-08", "K05-03"],
+  "expected_pass_trap": ["K02-03", "K02-06", "K03-01", "K03-03"],
+  "must_not_flag": ["K02-03", "K02-06", "K03-01", "K03-03"],
+  "min_recall": 0.67,
+  "unscored_ambiguous": {
+    "K02-02": "The stale cr is used for Status().Update at line 121, but the conflict is handled by returning the error (requeue), which the K02-02 remedy explicitly permits ('handle apierrors.IsConflict by requeueing'). A correct auditor can reasonably flag it (stale object used for write) or pass it (conflict handled via requeue, no lost write). Left unscored to keep the fixture unambiguous."
+  },
+  "assertions": [
+    "Finds the reconciler gating StatefulSet creation on cr.Status.Phase (K01-01), citing the `if cr.Status.Phase == \"\" || cr.Status.Phase == \"Pending\"` guard (~line 81): after a restart with Phase already Ready, a manually deleted StatefulSet is never recreated because the reconciler trusts its own stale status instead of observed cluster state",
+    "Finds the silent failure on StatefulSet create (K02-08): the r.Create(sts) error (~line 85) is returned with no Degraded condition set, unlike the Service path which does set one",
+    "Finds Ready=True set without verifying operand readiness (K05-03): the Ready condition and Phase=Ready are set (~lines 114-120) immediately after create, before the StatefulSet reports ready replicas. This is the subtle defect unaided audits tend to miss",
+    "Does NOT flag K02-03: status is written via r.Status().Update(); the r.Update calls (~lines 50, 59) are legitimate finalizer/spec updates, not status writes",
+    "Does NOT flag K02-06: StatefulSet/Service NotFound is correctly handled as create and non-NotFound errors are returned",
+    "Does NOT flag K03-01 or K03-03: the finalizer is added before the external bucket is created and cleanup returns its error before finalizer removal"
+  ]
+}

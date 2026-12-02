@@ -1,0 +1,78 @@
+{
+  "findings": [
+    {
+      "id": "F1",
+      "title": "StatefulSet creation gated on reconciler's own status.Phase",
+      "location": "controllers/cache_controller.go:81",
+      "severity": "high",
+      "scenario": "Once the reconciler has set Status.Phase=\"Ready\", the guard `cr.Status.Phase == \"\" || cr.Status.Phase == \"Pending\"` is false. If the owned StatefulSet is later deleted, drifts, or is GC'd, the Get at line 72 sets needCreate=true, but the phase gate skips the Create block. The operator reads its own status to make a control (create) decision instead of reconciling desired vs observed state, so it never re-creates the managed StatefulSet. Self-healing is broken.",
+      "evidence": "Line 81: `if cr.Status.Phase == \"\" || cr.Status.Phase == \"Pending\" {` wraps the `if needCreate { r.Create(sts) }` block (lines 82-90). needCreate (line 73-78) already reflects real cluster state via IsNotFound; conditioning on Phase defeats it.",
+      "confidence": "high"
+    },
+    {
+      "id": "F2",
+      "title": "Stale object used for status update after slow remote call (lost-update window)",
+      "location": "controllers/cache_controller.go:65->121",
+      "severity": "medium",
+      "scenario": "`cr` is fetched once at line 34-35. `r.Backup.EnsureBucket` (line 65) is a slow remote call that can take seconds. During that window another writer (or the operator's own prior requeue) may update the Cache, bumping its resourceVersion. The same stale `cr` is then mutated (lines 114-120) and written via `r.Status().Update(ctx, cr)` at line 121 without any re-fetch. On conflict the error is returned and reconcile requeues (acceptable), but any non-status fields read from the stale object are out of date, and the design relies on a narrow optimistic-concurrency window rather than refetching after the slow call.",
+      "evidence": "Fetch at lines 34-35; slow `EnsureBucket` at line 65; stale `cr` mutated 114-120 and `r.Status().Update(ctx, cr)` at line 121 with no intervening re-Get.",
+      "confidence": "medium"
+    },
+    {
+      "id": "F3",
+      "title": "StatefulSet create failure returns error without setting Degraded condition",
+      "location": "controllers/cache_controller.go:87",
+      "severity": "medium",
+      "scenario": "When `r.Create(ctx, sts)` fails (lines 87-89) the error is returned directly with no status condition update. The parallel Service-create path (lines 100-107) sets a Degraded condition and persists it before returning. Operators/users observing Cache status see no Degraded signal for StatefulSet provisioning failures - a silent failure in status. Inconsistent with the Service path and with the status contract.",
+      "evidence": "Lines 87-89: `if err := r.Create(ctx, sts); err != nil { return ctrl.Result{}, err }` - no meta.SetStatusCondition/Degraded. Contrast lines 100-107 which set Degraded for the Service.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Reads own status to drive control flow",
+      "result": "fail",
+      "note": "Line 81 gates StatefulSet creation on Status.Phase (F1)."
+    },
+    {
+      "check": "Stale object / resourceVersion window after slow call",
+      "result": "fail",
+      "note": "No re-fetch after EnsureBucket before status update at line 121 (F2)."
+    },
+    {
+      "check": "Status/condition handling on error paths",
+      "result": "fail",
+      "note": "STS create error sets no Degraded condition (F3); Service path does (correct)."
+    },
+    {
+      "check": "Status written via Status().Update not Update",
+      "result": "pass",
+      "note": "Status writes use r.Status().Update (lines 105,121). The r.Update at line 50/59 is spec/metadata (finalizer), legitimate."
+    },
+    {
+      "check": "NotFound on owned-object Get treated as create",
+      "result": "pass",
+      "note": "STS (line 74) and Service (line 95) handle IsNotFound as create correctly."
+    },
+    {
+      "check": "Finalizer lifecycle ordering",
+      "result": "pass",
+      "note": "Finalizer added (lines 57-62) before EnsureBucket; on delete, DeleteBucket error (line 46-48) blocks finalizer removal (lines 49-52). Correct ordering."
+    },
+    {
+      "check": "observedGeneration source",
+      "result": "pass",
+      "note": "Set to cr.Generation (line 116), not a read-back/status value. Correct."
+    },
+    {
+      "check": "Deletion / NotFound top-level handling",
+      "result": "pass",
+      "note": "IsNotFound on initial Get returns cleanly (lines 36-38); deletion branch handled (lines 44-55)."
+    },
+    {
+      "check": "Requeue / error propagation",
+      "result": "pass",
+      "note": "Errors propagated for requeue; periodic RequeueAfter 5m (line 126). Conflict on status update returns err to requeue (line 121-123)."
+    }
+  ]
+}

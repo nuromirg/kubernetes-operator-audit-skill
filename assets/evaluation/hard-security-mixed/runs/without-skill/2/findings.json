@@ -1,0 +1,116 @@
+{
+  "findings": [
+    {
+      "id": "rbac-secrets-wildcard-verbs",
+      "title": "ClusterRole grants wildcard verbs on all Secrets cluster-wide",
+      "location": "config/rbac/role.yaml:22-24",
+      "severity": "high",
+      "scenario": "RBAC least-privilege",
+      "evidence": "The secrets rule uses verbs: [\"*\"] on apiGroups [\"\"] with no resourceNames restriction. The operator only needs to read the broker credential/TLS Secrets referenced by Queue specs, so get/list/watch would suffice. Wildcard verbs grant create/update/patch/delete/deletecollection over every Secret in every namespace, including unrelated service-account tokens and other operators' credentials. A compromised manager could read or tamper with all cluster secrets.",
+      "confidence": "high"
+    },
+    {
+      "id": "pod-allowprivilegeescalation-unset",
+      "title": "Manager container omits allowPrivilegeEscalation: false",
+      "location": "config/manager/manager.yaml:24-32",
+      "severity": "medium",
+      "scenario": "Pod securityContext hardening",
+      "evidence": "The container securityContext sets runAsUser 65532, readOnlyRootFilesystem true, and capabilities drop ALL, but does not set allowPrivilegeEscalation. It defaults to true, so a setuid/setgid binary present in the image could still gain elevated privileges via execve despite the dropped capabilities. NSA/CNCF hardening requires allowPrivilegeEscalation: false for non-root workloads.",
+      "confidence": "high"
+    },
+    {
+      "id": "pod-seccomp-missing",
+      "title": "No seccompProfile set on manager pod or container",
+      "location": "config/manager/manager.yaml:16-32",
+      "severity": "low",
+      "scenario": "Pod securityContext hardening",
+      "evidence": "Neither the pod-level securityContext (only runAsNonRoot) nor the container securityContext specifies seccompProfile: RuntimeDefault. Without it the container runs under the unconfined seccomp profile, leaving the full syscall surface available. Setting RuntimeDefault is part of baseline NSA/CNCF and restricted-PSS hardening.",
+      "confidence": "medium"
+    },
+    {
+      "id": "operand-broker-password-env",
+      "title": "Broker password injected as an environment variable from a Secret",
+      "location": "controllers/queue_controller.go:109-121",
+      "severity": "medium",
+      "scenario": "Secret handling (env var vs volume)",
+      "evidence": "The rendered consumer Deployment sources BROKER_PASSWORD via SecretKeyRef into an env var. Env vars are exposed in kubectl describe pod, the Downward API, /proc/<pid>/environ, and are commonly captured by crash/telemetry tooling, widening password exposure. The TLS cert in the same template is correctly mounted as a secret volume (lines 90-100) with mode 0400; the password should likewise be mounted as a file rather than passed through the environment.",
+      "confidence": "high"
+    },
+    {
+      "id": "external-queue-nonidempotent-create",
+      "title": "External broker queue created without pre-existence/idempotency check",
+      "location": "controllers/queue_controller.go:63-77",
+      "severity": "high",
+      "scenario": "External-resource lifecycle (idempotent create)",
+      "evidence": "CreateQueue is called unconditionally on every reconcile of a non-deleting Queue. cr.Status.QueueID is never consulted before the call to skip an already-provisioned queue, and the returned ID is only persisted by r.Status().Update at line 75. If that status write fails (conflict, API error) after CreateQueue succeeds, the ID is lost and the next reconcile issues another CreateQueue, provisioning a duplicate external broker queue (leak). The create path must guard on an existing Status.QueueID or perform a pre-existence lookup before provisioning.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "RBAC least-privilege - wildcard verbs",
+      "result": "fail",
+      "note": "secrets verbs: [\"*\"] cluster-wide (role.yaml:22-24). queues/apps/services rules use explicit verbs on named resources - correct."
+    },
+    {
+      "check": "RBAC - invalid wildcard subresource patterns (*/status)",
+      "result": "pass",
+      "note": "queues/status and queues/finalizers are valid named subresources, not */status wildcards (role.yaml:8-10). No invalid patterns present."
+    },
+    {
+      "check": "RBAC - overbroad secret access scope",
+      "result": "fail",
+      "note": "Covered by rbac-secrets-wildcard-verbs; access spans all secrets cluster-wide with no resourceNames and write verbs the operator does not need."
+    },
+    {
+      "check": "Pod securityContext - allowPrivilegeEscalation",
+      "result": "fail",
+      "note": "Not set on manager container; defaults to true (manager.yaml:24-32)."
+    },
+    {
+      "check": "Pod securityContext - seccompProfile",
+      "result": "fail",
+      "note": "RuntimeDefault not set at pod or container level (manager.yaml:16-32)."
+    },
+    {
+      "check": "Pod securityContext - runAsNonRoot / non-root UID / readOnlyRootFilesystem / drop ALL",
+      "result": "pass",
+      "note": "runAsNonRoot, runAsUser 65532, readOnlyRootFilesystem true, capabilities drop ALL all present and correct (manager.yaml:16-32)."
+    },
+    {
+      "check": "Secret handling - env var vs volume mount",
+      "result": "fail",
+      "note": "BROKER_PASSWORD via env SecretKeyRef (queue_controller.go:109-121). TLS cert correctly mounted as secret volume mode 0400 - correct by contrast."
+    },
+    {
+      "check": "Secret handling - secret values logged",
+      "result": "pass",
+      "note": "logger.Info at queue_controller.go:79 logs only namespace/name; no secret material or password logged anywhere."
+    },
+    {
+      "check": "External lifecycle - idempotent create / pre-existence check",
+      "result": "fail",
+      "note": "CreateQueue unconditional, Status.QueueID not consulted; status-write failure after create causes duplicate provisioning (queue_controller.go:63-77)."
+    },
+    {
+      "check": "External lifecycle - finalizer ordering (added before external create)",
+      "result": "pass",
+      "note": "Finalizer added and persisted (queue_controller.go:41-47) before CreateQueue (line 63). FIXTURE marks ordering as correct/out-of-scope."
+    },
+    {
+      "check": "External lifecycle - idempotent cleanup / 404-as-success on delete",
+      "result": "pass",
+      "note": "DeleteQueue treats broker.IsNotFound as success (queue_controller.go:51); correct and FIXTURE-confirmed."
+    },
+    {
+      "check": "Operand Deployment - owner reference set",
+      "result": "pass",
+      "note": "SetControllerReference called (queue_controller.go:70); owner refs declared out-of-scope by FIXTURE."
+    },
+    {
+      "check": "Deployment create - AlreadyExists handling",
+      "result": "pass",
+      "note": "r.Create ignores apierrors.IsAlreadyExists (queue_controller.go:71), so Deployment create is idempotent - correct."
+    }
+  ]
+}

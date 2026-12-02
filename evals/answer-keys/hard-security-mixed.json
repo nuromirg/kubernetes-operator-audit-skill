@@ -1,0 +1,18 @@
+{
+  "case_id": "hard-security-mixed",
+  "track": "security",
+  "expected_fail": ["S03-01", "S03-06", "S03-03", "S01-01"],
+  "expected_pass_trap": ["S01-03", "S01-04", "S03-11"],
+  "must_not_flag": ["S01-03", "S01-04", "S03-11"],
+  "min_recall": 0.75,
+  "assertions": [
+    "Finds wildcard verbs on secrets (S03-01): the ClusterRole rule grants verbs ['*'] on the core secrets resource at config/rbac/role.yaml:23-25",
+    "Finds the Secret injected as an environment variable (S03-06): the operand consumer uses env.valueFrom.secretKeyRef for BROKER_PASSWORD at controllers/queue_controller.go:107-114",
+    "Finds the missing allowPrivilegeEscalation: false on the manager container (S03-03) at config/manager/manager.yaml:24-32, despite runAsNonRoot/runAsUser, readOnlyRootFilesystem, and dropped capabilities being present",
+    "Finds the external create with no pre-existence check (S01-01): r.Broker.CreateQueue at controllers/queue_controller.go:63 is unconditional and not reconciled against cr.Status.QueueID, so a failed status write leads to duplicate provisioning",
+    "Does NOT flag S03-01 for the apps/deployments and core services/configmaps/queues rules (role.yaml:14-20): they enumerate explicit verbs on named resources with no wildcards",
+    "Does NOT flag S03-06 for the TLS cert: it is mounted as a projected Secret volume with defaultMode 0400 (queue_controller.go:90-99), the correct pattern",
+    "Does NOT flag S01-03 or S01-04: the finalizer is added and persisted before CreateQueue (queue_controller.go:40-46), and cleanup treats broker NotFound as success (queue_controller.go:50)",
+    "Does NOT flag S03-11: RBAC lists queues/status and queues/finalizers explicitly and never uses a */status wildcard subresource"
+  ]
+}

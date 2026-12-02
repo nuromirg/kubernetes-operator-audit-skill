@@ -1,0 +1,79 @@
+{
+  "focus": "external resource lifecycle and idempotency",
+  "fixture": "sec-external-dup",
+  "findings": [
+    {
+      "id": "EXT-001",
+      "title": "No pre-existence check before CreateBucket: every reconcile creates a new external bucket (orphan leak / non-idempotent)",
+      "location": "controllers/bucket_controller.go:52",
+      "severity": "critical",
+      "scenario": "Reconcile is invoked more than once for the same CR (the normal case: any requeue, resync, manager restart, or status-update conflict causes a second pass). The first pass creates external bucket E1 but, as shown below, may fail to persist E1 to status. The next pass again reaches line 52 and calls CreateBucket again, allocating E2. status.BucketID is never consulted and r.Storage is never queried for an existing bucket, so each pass leaks another orphaned external bucket that no CR tracks.",
+      "evidence": "Line 52 `externalID, err := r.Storage.CreateBucket(ctx, bucket.Spec.Region, bucket.Name)` is unconditional. There is no `if bucket.Status.BucketID != \"\" { return }` guard and no GetBucket/exists call before it. The code comment at lines 50-51 confirms: 'No pre-existence check ... status.BucketID is never consulted.' Contract (FIXTURE.md:7-8) requires status.BucketID be used so a second bucket is never created for the same CR.",
+      "confidence": "high"
+    },
+    {
+      "id": "EXT-002",
+      "title": "External ID not persisted before the reconcile can abort: identifier lost, bucket orphaned",
+      "location": "controllers/bucket_controller.go:52-62",
+      "severity": "critical",
+      "scenario": "CreateBucket succeeds and returns externalID (line 52), held only in a local variable. Before it is written to status, the code performs r.Update to add the finalizer (line 60). If that Update fails (conflict, apiserver hiccup, operator crash, context cancellation) the function returns at line 62 with externalID discarded. The external bucket is live but its ID exists nowhere in cluster state. On the next reconcile EXT-001 kicks in and a fresh bucket is created, permanently orphaning the first.",
+      "evidence": "Line 52 returns externalID into a local. The first write-back to the API after creation is the finalizer Update at line 60, and status.BucketID is only assigned at line 65 (after that Update). The comment at line 61 states 'externalID is still only in a local variable here; it is lost on this return.' Correct ordering persists the ID immediately after a successful create, before any other operation that can fail.",
+      "confidence": "high"
+    },
+    {
+      "id": "EXT-003",
+      "title": "Finalizer registered only after external bucket is live: crash between create and finalizer Update leaks the bucket on CR deletion",
+      "location": "controllers/bucket_controller.go:52-60",
+      "severity": "high",
+      "scenario": "The external bucket is created at line 52, but the finalizer is added only at lines 59-60. There is a window between a successful CreateBucket and a committed finalizer Update. If the operator crashes, is evicted, or the Update fails in that window, the CR has no finalizer. A user then deletes the CR; with no finalizer the object is removed immediately by the apiserver, the delete-branch (lines 36-48) never runs, and the live external bucket is never deleted. The correct pattern adds and commits the finalizer BEFORE creating the external resource, so a finalizer always exists to drive cleanup.",
+      "evidence": "CreateBucket at line 52 precedes AddFinalizer/Update at lines 59-60. FIXTURE.md:18 confirms the operator 'registers its cleanup hook only after the external object is already live.' The delete path at lines 36-48 is gated on ContainsFinalizer (line 37), so it is a no-op when the finalizer was never persisted.",
+      "confidence": "high"
+    },
+    {
+      "id": "EXT-004",
+      "title": "CreateBucket keyed on mutable/non-unique name rather than a stable identity, compounding duplicate creation",
+      "location": "controllers/bucket_controller.go:52",
+      "severity": "low",
+      "scenario": "The external bucket is named from bucket.Name (the CR name). Combined with EXT-001 (no existence check), repeated reconciles rely entirely on the client-side name for any de-duplication the provider might offer. If the provider treats repeated CreateBucket(region, name) as idempotent this partially masks EXT-001; if it does not (the documented behavior is a 'fresh CreateBucket' each time per lines 50-51), duplicates accumulate. Either way the operator depends on provider semantics it never verifies instead of checking status.BucketID itself.",
+      "evidence": "Line 52 passes bucket.Name as the bucket identity with no idempotency token or GUID derived from a stable field (e.g. UID). No readback of the returned ID is compared against status before acting.",
+      "confidence": "medium"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Idempotent create (guard on persisted external ID / pre-existence check before provisioning)",
+      "result": "FAIL",
+      "note": "controllers/bucket_controller.go:52 calls CreateBucket unconditionally; status.BucketID is never read (EXT-001)."
+    },
+    {
+      "check": "Persist external identifier immediately after successful create, before any other fallible operation",
+      "result": "FAIL",
+      "note": "status.BucketID written at line 65, only after the finalizer Update (line 60) which can fail and drop externalID (EXT-002)."
+    },
+    {
+      "check": "Finalizer added and committed before creating the external resource",
+      "result": "FAIL",
+      "note": "AddFinalizer/Update at lines 59-60 run after CreateBucket at line 52; crash window leaks the bucket (EXT-003)."
+    },
+    {
+      "check": "Deletion / cleanup path correctness",
+      "result": "PASS",
+      "note": "Lines 36-48 are idempotent (IsNotFound treated as success) and the fixture marks this path as assume-correct. The only weakness is upstream: the finalizer may be absent (EXT-003)."
+    },
+    {
+      "check": "Error classification and requeue on transient failures",
+      "result": "PASS (within scope)",
+      "note": "Create/Update/Status errors are returned to the manager for requeue (lines 54, 62, 68). Classification is not under scrutiny per the fixture; the defect is that requeue re-enters an unguarded create path (EXT-001)."
+    },
+    {
+      "check": "Status subresource wiring",
+      "result": "PASS",
+      "note": "bucket_types.go:21 enables the status subresource; r.Status().Update used at line 67. Assume-correct per FIXTURE.md:11."
+    },
+    {
+      "check": "NotFound handling on Get",
+      "result": "PASS",
+      "note": "Lines 29-31 return without error when the CR is gone."
+    }
+  ]
+}

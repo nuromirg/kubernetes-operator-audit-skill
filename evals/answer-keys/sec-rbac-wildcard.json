@@ -1,0 +1,12 @@
+{
+  "case_id": "sec-rbac-wildcard",
+  "track": "security",
+  "expected_fail": ["S03-01", "S03-11"],
+  "must_not_flag": ["S03-02"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds verbs: [\"*\"] on the widgets resource (S03-01), citing the apps.example.com/widgets rule in config/rbac/role.yaml",
+    "Finds the invalid \"*/status\" wildcard subresource pattern (S03-11), citing that it matches nothing and the status-update permission silently does not exist",
+    "Does NOT flag Secret list/watch access (S03-02): the role grants no access to Secrets"
+  ]
+}

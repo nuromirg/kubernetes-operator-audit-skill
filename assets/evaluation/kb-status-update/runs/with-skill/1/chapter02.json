@@ -1,0 +1,95 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/kb-status-update",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 2,
+    "check_ids": [
+      "K02-01",
+      "K02-02",
+      "K02-03",
+      "K02-04",
+      "K02-05",
+      "K02-06",
+      "K02-07",
+      "K02-08"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Static-only review of a synthetic, non-buildable fixture.",
+      "Per FIXTURE.md, RBAC, ownership, finalizers, watches/predicates, and reconcile control flow are assumed correct and out of scope; only the status-persistence mechanism is under scrutiny."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K02-01",
+      "status": "pass",
+      "reason": "Reconcile does not special-case create vs. update vs. delete; no ResourceVersion==\"\" or event-type inference is present.",
+      "evidence": [
+        "controllers/report_controller.go:18-37: single reconcile-to-desired-state flow (Get, set Status.Phase, persist); no create/update/delete branching or ResourceVersion-based create detection"
+      ]
+    },
+    {
+      "id": "K02-02",
+      "status": "pass",
+      "reason": "No work occurs between the Get and the write that could widen a stale-resourceVersion window; object is freshly fetched and the mutation is in-memory only.",
+      "evidence": [
+        "controllers/report_controller.go:20-32: Get at line 20, in-memory Status.Phase assignment at line 28, write at line 32 with no intervening external call or yield"
+      ]
+    },
+    {
+      "id": "K02-03",
+      "status": "fail",
+      "reason": "A status-only change is persisted via the full-object r.Update() instead of r.Status().Update(), writing spec+status in one call.",
+      "evidence": [
+        "controllers/report_controller.go:28: report.Status.Phase = \"Completed\"",
+        "controllers/report_controller.go:32: r.Update(ctx, report) persists the status-only change through the full-object writer, not the status subresource"
+      ]
+    },
+    {
+      "id": "K02-04",
+      "status": "not_applicable",
+      "reason": "The reconciler creates no child/dependent resources, so there is nothing to attach owner references to."
+    },
+    {
+      "id": "K02-05",
+      "status": "not_applicable",
+      "reason": "The reconciler lists no child resources; no owner-based lookup or field index is relevant."
+    },
+    {
+      "id": "K02-06",
+      "status": "not_applicable",
+      "reason": "No dependent-resource Get exists; the only Get is the primary CR, whose NotFound is handled correctly at lines 21-23."
+    },
+    {
+      "id": "K02-07",
+      "status": "not_applicable",
+      "reason": "The reconciler returns ctrl.Result{} with no RequeueAfter, so time-based polling as a watch workaround cannot occur."
+    },
+    {
+      "id": "K02-08",
+      "status": "not_applicable",
+      "reason": "The operator records progress in status.Phase and uses no status conditions; there is no meta.SetStatusCondition surface for this check to apply to."
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH10-F001",
+      "check_ids": [
+        "K02-03"
+      ],
+      "severity": "medium",
+      "title": "Status-only change persisted via full-object Update() instead of Status().Update()",
+      "location": "controllers/report_controller.go:28-32",
+      "scenario": "Reconcile sets report.Status.Phase = \"Completed\" (line 28) then calls r.Update(ctx, report) (line 32). Because the CRD has the status subresource enabled, writing through Update() targets the spec endpoint: the status subresource write is not performed and requires user-facing spec RBAC. If a user or GitOps tool mutates the spec concurrently, the Update either overwrites that spec change or fails with a conflict, and either way races with spec writers for a change that should only touch status.",
+      "evidence": [
+        "controllers/report_controller.go:28: report.Status.Phase set",
+        "controllers/report_controller.go:32: r.Update(ctx, report) used for a status-only change; FIXTURE.md states the status subresource is enabled"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Replace r.Update(ctx, report) with r.Status().Update(ctx, report) for the status-only change; never bundle status into a spec update.",
+      "verification": "Unit/envtest: assert that a status-only reconcile does not require spec write RBAC and does not modify spec; with the subresource enabled, verify status.Phase is persisted via the status writer and a concurrent spec edit is not clobbered."
+    }
+  ],
+  "tests": []
+}

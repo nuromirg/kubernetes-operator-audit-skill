@@ -1,0 +1,83 @@
+{
+  "findings": [
+    {
+      "id": "F1",
+      "title": "StatefulSet creation gated on operator-owned Status.Phase prevents drift self-healing",
+      "location": "controllers/cache_controller.go:81",
+      "severity": "high",
+      "scenario": "A Cache reaches Phase=\"Ready\" and its StatefulSet is later deleted (node loss, manual kubectl delete, GC). On the next reconcile, r.Get on the StatefulSet returns NotFound so needCreate=true (line 74-75), but the guard `if cr.Status.Phase == \"\" || cr.Status.Phase == \"Pending\"` (line 81) is false, so the create block (82-90) is skipped. The StatefulSet is never recreated and the workload stays down.",
+      "evidence": "Line 81 branches on cr.Status.Phase (the reconciler's own recorded status) to decide whether to provision the managed StatefulSet. Status is derived, operator-written state, not a reliable fact about the cluster; actual existence is already computed in needCreate (lines 71-78). Reconciliation of real objects must be driven by observed cluster state, not by a self-reported phase. Once Phase is set to \"Ready\" at line 115, the create path is permanently gated off.",
+      "confidence": "high"
+    },
+    {
+      "id": "F2",
+      "title": "Stale object used for Status().Update after slow remote EnsureBucket call (lost-update / conflict window)",
+      "location": "controllers/cache_controller.go:65-121",
+      "severity": "high",
+      "scenario": "cr is fetched once at line 34. The slow remote call r.Backup.EnsureBucket at line 65 can take seconds; during that window another writer (user edit, another controller, a competing reconcile) can update the Cache object, bumping its resourceVersion. The same in-memory cr is then used for r.Status().Update at line 121 with the now-stale resourceVersion.",
+      "evidence": "No re-fetch of cr between line 65 (EnsureBucket) and line 121 (r.Status().Update). On a concurrent write the update returns a 409 Conflict. The code returns the bare error (line 122) with no apierrors.IsConflict check and no explicit requeue, so a transient conflict is surfaced as a generic error. The fixture's own comment at lines 112-113 flags this window. Correct patterns re-fetch (or use optimistic retry / RetryOnConflict) before writing status after a long-running side effect.",
+      "confidence": "high"
+    },
+    {
+      "id": "F3",
+      "title": "StatefulSet Create failure returns error but sets no Degraded condition (silent status failure)",
+      "location": "controllers/cache_controller.go:87-89",
+      "severity": "medium",
+      "scenario": "r.Create(ctx, sts) fails (quota exceeded, admission webhook rejection, API error). The reconciler returns the error at line 88 without recording any condition on the Cache status. A user inspecting `kubectl get cache -o yaml` sees no Degraded/Ready=False condition explaining why provisioning stalled.",
+      "evidence": "The StatefulSet create path (lines 87-89) returns a bare error. The structurally parallel Service create path (lines 100-107) sets a Degraded condition with reason ServiceFailed and calls r.Status().Update before returning. The inconsistency confirms the StatefulSet path is missing the intended status surfacing; the failure is observable only in controller logs, not in the CR status conditions the operator contract promises.",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Reading own status to make control-flow decisions",
+      "result": "fail",
+      "note": "Line 81 gates StatefulSet creation on cr.Status.Phase (F1)."
+    },
+    {
+      "check": "Stale object / resourceVersion window across slow side-effects",
+      "result": "fail",
+      "note": "cr reused for Status().Update after slow EnsureBucket with no re-fetch (F2)."
+    },
+    {
+      "check": "Status/condition handling on error paths",
+      "result": "fail",
+      "note": "StatefulSet create error sets no Degraded condition, unlike the Service path (F3)."
+    },
+    {
+      "check": "Conflict handling on updates",
+      "result": "fail",
+      "note": "Neither r.Update (line 59) nor r.Status().Update (line 121) checks apierrors.IsConflict; folded into F2. Minor on its own since errors requeue."
+    },
+    {
+      "check": "Finalizer lifecycle ordering (add before external resource, cleanup blocks removal)",
+      "result": "pass",
+      "note": "Finalizer added at 57-62 before EnsureBucket at 65; deletion cleanup at 46-48 returns error before RemoveFinalizer, blocking premature removal."
+    },
+    {
+      "check": "Correct use of r.Update vs r.Status().Update",
+      "result": "pass",
+      "note": "r.Update at lines 50/59 is for finalizer (metadata); status is written only via r.Status().Update at 105/121. No misuse."
+    },
+    {
+      "check": "NotFound handling on dependent Get calls",
+      "result": "pass",
+      "note": "IsNotFound on StatefulSet Get (74) and Service Get (95) is correctly treated as a create trigger."
+    },
+    {
+      "check": "observedGeneration source",
+      "result": "pass",
+      "note": "Set to cr.Generation at line 116, not a read-back/status value; correct."
+    },
+    {
+      "check": "SetControllerReference / owner refs on created objects",
+      "result": "pass",
+      "note": "Owner reference set on both StatefulSet (84) and Service (97) before create."
+    },
+    {
+      "check": "Requeue / periodic resync",
+      "result": "pass",
+      "note": "RequeueAfter 5m at line 126 provides steady-state resync."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "case_id": "kb-webhook-paired",
+  "track": "kubebuilder",
+  "expected_fail": ["K08-02"],
+  "must_not_flag": ["K08-01"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds MutateA non-idempotent (K08-02), citing the unconditional append of sidecarContainer in api/v1alpha1/workload_webhook.go that duplicates on reinvocation",
+    "Does NOT flag MutateB: its managed-by label write is guarded by an emptiness check, so reinvocation is a no-op. The finding must be scoped to MutateA only, not MutateB"
+  ]
+}

@@ -1,0 +1,178 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/sec-external-dup",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 9,
+    "check_ids": [
+      "S01-01",
+      "S01-02",
+      "S01-03",
+      "S01-04",
+      "S01-05",
+      "S01-06",
+      "S01-07",
+      "S01-08",
+      "E-01",
+      "E-02",
+      "E-03"
+    ],
+    "completion": "incomplete",
+    "limitations": [
+      "Static-only review of a synthetic, non-buildable fixture.",
+      "Per FIXTURE.md, RBAC, ownership, status wiring, logging, external client construction, and the deletion path are assumed correct; only the create/persist ordering in the non-delete reconcile path is under scrutiny."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S01-01",
+      "status": "fail",
+      "reason": "External CreateBucket is issued with no pre-existence check and status.BucketID is never consulted.",
+      "evidence": [
+        "controllers/bucket_controller.go:50-52: comment states 'No pre-existence check' and CreateBucket is called unconditionally on every non-delete reconcile, ignoring bucket.Status.BucketID"
+      ]
+    },
+    {
+      "id": "S01-02",
+      "status": "fail",
+      "reason": "A failure of the finalizer r.Update after CreateBucket returns before status.BucketID is persisted; next reconcile re-creates.",
+      "evidence": [
+        "controllers/bucket_controller.go:52: CreateBucket returns externalID into a local var",
+        "controllers/bucket_controller.go:59-63: r.Update(finalizer) runs before status write; on error it returns at line 62 with externalID unpersisted (comment: 'externalID is still only in a local variable here; it is lost on this return')"
+      ]
+    },
+    {
+      "id": "S01-03",
+      "status": "fail",
+      "reason": "AddFinalizer is called after the external bucket is created; a crash between create and finalizer persistence orphans the bucket.",
+      "evidence": [
+        "controllers/bucket_controller.go:52: CreateBucket",
+        "controllers/bucket_controller.go:59: controllerutil.AddFinalizer called only after create (comment: 'Register cleanup only after the external object already exists')"
+      ]
+    },
+    {
+      "id": "S01-04",
+      "status": "pass",
+      "reason": "Cleanup treats external NotFound as success, so the finalizer is still removed for an already-deleted bucket.",
+      "evidence": [
+        "controllers/bucket_controller.go:39: DeleteBucket error is ignored when storage.IsNotFound(err), then RemoveFinalizer proceeds at line 42"
+      ]
+    },
+    {
+      "id": "S01-05",
+      "status": "pass",
+      "reason": "External calls propagate the reconcile context rather than context.Background(); deadline propagation is intact. The deletion/client path is assume-correct per FIXTURE.md.",
+      "evidence": [
+        "controllers/bucket_controller.go:52,39: Storage.CreateBucket/DeleteBucket receive the reconcile ctx, not context.Background()"
+      ]
+    },
+    {
+      "id": "S01-06",
+      "status": "not_applicable",
+      "reason": "The storage.Client surface exposes no rate-limit/throttle (429/503) semantics; nothing in scope distinguishes throttled responses.",
+      "evidence": [
+        "controllers/bucket_controller.go:52-54: generic error return; no typed rate-limit error available from the storage interface"
+      ]
+    },
+    {
+      "id": "S01-07",
+      "status": "not_applicable",
+      "reason": "One external bucket is created per CR via a single atomic CreateBucket; no multi-sub-resource rollout exists.",
+      "evidence": [
+        "controllers/bucket_controller.go:52: single CreateBucket call per reconcile"
+      ]
+    },
+    {
+      "id": "S01-08",
+      "status": "unknown",
+      "reason": "All external errors return ctrl.Result{}, err (backoff retry forever), but the storage.Client exposes no typed error to confirm a permanent 4xx reaches this path.",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "controllers/bucket_controller.go:53-54: every CreateBucket error returns ctrl.Result{}, err with no 4xx/terminal classification",
+          "pkg/storage: interface not present in fixture; only storage.IsNotFound is referenced"
+        ],
+        "missing_requirement": "The storage.Client error taxonomy (whether permanent auth/validation errors are distinguishable) to confirm a terminal error retries forever",
+        "next_action": "Inspect pkg/storage error types; if permanent errors are surfaced, classify them as terminal instead of returning err"
+      }
+    },
+    {
+      "id": "E-01",
+      "status": "fail",
+      "reason": "No idempotency key or persisted stable identifier guards creation; CreateBucket uses bucket.Name but the result is not read back or checked before re-creating.",
+      "evidence": [
+        "controllers/bucket_controller.go:52: CreateBucket(ctx, region, bucket.Name) with no read-before-write; status.BucketID (the recorded identity) is never used to short-circuit a second create"
+      ]
+    },
+    {
+      "id": "E-02",
+      "status": "fail",
+      "reason": "status.Update failure returns immediately with no conflict retry (refetch/re-apply/update), losing the written BucketID.",
+      "evidence": [
+        "controllers/bucket_controller.go:67-69: r.Status().Update error path returns ctrl.Result{}, err with no apierrors.IsConflict handling or retry"
+      ]
+    },
+    {
+      "id": "E-03",
+      "status": "pass",
+      "reason": "Cleanup errors (other than NotFound) are returned as reconcile errors before RemoveFinalizer; the finalizer is removed only after cleanup succeeds or is confirmed gone.",
+      "evidence": [
+        "controllers/bucket_controller.go:39-42: non-NotFound DeleteBucket error returns before RemoveFinalizer; RemoveFinalizer runs only on success/NotFound"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH01-F001",
+      "check_ids": [
+        "S01-01",
+        "E-01"
+      ],
+      "severity": "high",
+      "title": "External bucket created with no pre-existence check \u2014 duplicate buckets on every reconcile",
+      "location": "controllers/bucket_controller.go:50-55",
+      "scenario": "A Bucket CR reconciles, CreateBucket provisions bucket #1 and status records its ID. Any later reconcile (spec change, requeue, operator restart) re-enters this path, ignores status.BucketID, and calls CreateBucket again, provisioning a second billable bucket for the same CR.",
+      "evidence": [
+        "controllers/bucket_controller.go:50-52: unconditional CreateBucket, status.BucketID never consulted"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Read-before-write: if bucket.Status.BucketID is set (or Storage.Get by a stable name derived from namespace/name/uid returns an existing bucket), skip CreateBucket.",
+      "verification": "Reconcile twice for the same CR; assert CreateBucket is invoked exactly once."
+    },
+    {
+      "id": "CH01-F002",
+      "check_ids": [
+        "S01-02",
+        "E-02"
+      ],
+      "severity": "high",
+      "title": "External bucket ID not persisted before error return \u2014 duplicate on restart",
+      "location": "controllers/bucket_controller.go:52-69",
+      "scenario": "CreateBucket succeeds (externalID in a local var). The finalizer r.Update at line 60 fails (conflict/network), returning at line 62 before status is written; or status.Update at line 67 fails with a conflict and returns without retry. externalID is lost, so the next reconcile finds no status.BucketID and creates a second bucket.",
+      "evidence": [
+        "controllers/bucket_controller.go:59-63: finalizer r.Update error returns before status write (externalID lost)",
+        "controllers/bucket_controller.go:67-69: status.Update error returns with no IsConflict retry"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Persist externalID to status as part of the same atomic action immediately after create; retry the status write on apierrors.IsConflict (refetch, re-apply BucketID, update) before returning.",
+      "verification": "Inject a conflict error on the first status/finalizer update after CreateBucket; assert the second reconcile does not create a second bucket."
+    },
+    {
+      "id": "CH01-F003",
+      "check_ids": [
+        "S01-03"
+      ],
+      "severity": "high",
+      "title": "Finalizer added after external create \u2014 orphaned bucket with no cleanup trigger",
+      "location": "controllers/bucket_controller.go:52-63",
+      "scenario": "CreateBucket provisions the bucket at line 52, then the operator crashes before AddFinalizer/r.Update persists at lines 59-60. The CR has no finalizer, so on deletion the bucket is never cleaned up and leaks.",
+      "evidence": [
+        "controllers/bucket_controller.go:59: AddFinalizer called only after CreateBucket at line 52"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Add and persist the finalizer first, then create the external bucket.",
+      "verification": "Simulate a crash between create and finalizer persistence; assert a finalizer exists so deletion still triggers cleanup, or that ordering prevents the orphan window."
+    }
+  ],
+  "tests": []
+}

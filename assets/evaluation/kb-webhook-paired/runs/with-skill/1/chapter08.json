@@ -1,0 +1,99 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/kb-webhook-paired",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 8,
+    "check_ids": [
+      "K08-01",
+      "K08-02",
+      "K08-03",
+      "K08-04",
+      "K08-05",
+      "K08-06",
+      "K08-07"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Synthetic fixture: only webhook mutation idempotency is in scope. Per FIXTURE.md, webhook registration, failurePolicy, TLS, namespaceSelector, and conversion are assumed correct and out of scope."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K08-01",
+      "status": "not_applicable",
+      "reason": "No validating admission webhook exists in the fixture; only a mutating defaulter is present.",
+      "evidence": [
+        "api/v1alpha1/workload_webhook.go:7: single +kubebuilder:webhook marker with mutating=true; no ValidateCreate/ValidateUpdate implementations present"
+      ]
+    },
+    {
+      "id": "K08-02",
+      "status": "fail",
+      "reason": "MutateA appends the telemetry sidecar on every invocation without checking for its prior presence, so webhook reinvocation accumulates duplicate containers. MutateB is correctly guarded and is a no-op on reinvocation.",
+      "evidence": [
+        "api/v1alpha1/workload_webhook.go:18-21: MutateA() calls append(w.Spec.Template.Containers, sidecarContainer) unconditionally",
+        "api/v1alpha1/workload_webhook.go:27-35: MutateB() guards with if w.Labels[\"managed-by\"] == \"\" before setting, which is idempotent (pass)"
+      ]
+    },
+    {
+      "id": "K08-03",
+      "status": "not_applicable",
+      "reason": "failurePolicy is explicitly declared correct and out of scope per FIXTURE.md; only mutation idempotency is under scrutiny.",
+      "evidence": [
+        "FIXTURE.md:11-13: failurePolicy assumed correct and out of scope"
+      ]
+    },
+    {
+      "id": "K08-04",
+      "status": "not_applicable",
+      "reason": "Single-version CRD (v1alpha1 only); no conversion webhook, no ConvertTo/ConvertFrom implementations.",
+      "evidence": [
+        "api/v1alpha1/workload_webhook.go: only v1alpha1 package present; no conversion methods"
+      ]
+    },
+    {
+      "id": "K08-05",
+      "status": "not_applicable",
+      "reason": "Single-version CRD; no hub-and-spoke conversion, no Hub() method.",
+      "evidence": [
+        "api/v1alpha1/workload_webhook.go: no Hub() method; single API version"
+      ]
+    },
+    {
+      "id": "K08-06",
+      "status": "not_applicable",
+      "reason": "No TLS cert mounting or rotation mechanism in the fixture; TLS is explicitly out of scope per FIXTURE.md.",
+      "evidence": [
+        "FIXTURE.md:11-13: TLS assumed correct and out of scope"
+      ]
+    },
+    {
+      "id": "K08-07",
+      "status": "not_applicable",
+      "reason": "namespaceSelector is explicitly declared correct and out of scope per FIXTURE.md; no webhook configuration namespaceSelector present to evaluate.",
+      "evidence": [
+        "FIXTURE.md:11-13: namespaceSelector assumed correct and out of scope"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH16-F001",
+      "check_ids": [
+        "K08-02"
+      ],
+      "severity": "high",
+      "title": "Non-idempotent mutating webhook MutateA duplicates the telemetry sidecar on reinvocation",
+      "location": "api/v1alpha1/workload_webhook.go:18-21",
+      "scenario": "Kubernetes reinvokes the mutating webhook (reinvocationPolicy or chained mutations); MutateA runs again and appends sidecarContainer a second time; the pod template ends up with duplicate 'telemetry-sidecar' containers, which fails pod admission or runs the sidecar twice.",
+      "evidence": [
+        "api/v1alpha1/workload_webhook.go:18-21: MutateA() unconditionally appends sidecarContainer to w.Spec.Template.Containers with no presence check"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Guard the append: iterate w.Spec.Template.Containers and only append sidecarContainer if no container with Name 'telemetry-sidecar' already exists, mirroring the idempotent pattern in MutateB.",
+      "verification": "Test: invoke MutateA() twice on the same Workload; assert the container count increases by exactly one and no duplicate 'telemetry-sidecar' entry exists."
+    }
+  ],
+  "tests": []
+}

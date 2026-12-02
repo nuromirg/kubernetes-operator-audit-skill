@@ -1,0 +1,251 @@
+{
+  "scope": {
+    "repository": "hard-reconciler-mixed",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "completion": "complete",
+    "check_ids": [
+      "K01-01", "K01-02", "K01-03", "K01-04", "K01-05", "K01-06", "K01-07",
+      "K02-01", "K02-02", "K02-03", "K02-04", "K02-05", "K02-06", "K02-07", "K02-08",
+      "K03-01", "K03-02", "K03-03", "K03-04", "K03-05", "K03-06", "K03-07",
+      "K05-01", "K05-02", "K05-03", "K05-04", "K05-05", "K05-06", "K05-07", "K05-08"
+    ],
+    "limitations": [
+      "Static-only audit. Only the reconcile body in controllers/cache_controller.go is under test per FIXTURE.md; CRD schema/types, RBAC, Service rendering, SetupWithManager wiring, and the backup client are assume-correct and out of scope.",
+      "No main.go present, so health probe / leader-election / metrics checks (K05-04..K05-08) have no artifact to evaluate and are not_applicable."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K01-01",
+      "status": "fail",
+      "reason": "Reconciler reads its own cr.Status.Phase in branching logic to gate StatefulSet provisioning",
+      "evidence": ["controllers/cache_controller.go:81: `if cr.Status.Phase == \"\" || cr.Status.Phase == \"Pending\"` gates the child-create block on a status read, not on observed cluster state"]
+    },
+    {
+      "id": "K01-02",
+      "status": "pass",
+      "reason": "Status timestamps use metav1 types (Condition.LastTransitionTime); no raw time.Time serialized fields",
+      "evidence": ["api/v1alpha1/cache_types.go:16-21: CacheStatus uses int64 and []metav1.Condition, no time.Time"]
+    },
+    {
+      "id": "K01-03",
+      "status": "not_applicable",
+      "reason": "No CPU/memory/storage quantity fields in the in-scope types; CRD types are assume-correct per FIXTURE.md",
+      "evidence": ["api/v1alpha1/cache_types.go:8-14: spec has Replicas (*int32) and Engine (string enum) only"]
+    },
+    {
+      "id": "K01-04",
+      "status": "pass",
+      "reason": "Optional Replicas is a pointer with omitempty",
+      "evidence": ["api/v1alpha1/cache_types.go:11: `Replicas *int32 `json:\"replicas,omitempty\"``"]
+    },
+    {
+      "id": "K01-05",
+      "status": "pass",
+      "reason": "Constrained fields carry validation markers",
+      "evidence": ["api/v1alpha1/cache_types.go:9-10,12: Minimum/Maximum on Replicas, Enum on Engine"]
+    },
+    {
+      "id": "K01-06",
+      "status": "not_applicable",
+      "reason": "No generated CRD bases or codegen artifacts present in the fixture to compare against the types for drift",
+      "evidence": ["Fixture contains only api/ and controllers/; no config/crd/bases present"]
+    },
+    {
+      "id": "K01-07",
+      "status": "pass",
+      "reason": "Status subresource marker present and all status writes go through Status().Update()",
+      "evidence": ["api/v1alpha1/cache_types.go:24: `+kubebuilder:subresource:status`", "controllers/cache_controller.go:105,121: status writes use r.Status().Update()"]
+    },
+    {
+      "id": "K02-01",
+      "status": "pass",
+      "reason": "No create-inference via empty ResourceVersion; actions derive from observed-vs-desired (Get child, IsNotFound -> create)",
+      "evidence": ["controllers/cache_controller.go:71-78,93-110: create decisions come from Get+IsNotFound, not event type"]
+    },
+    {
+      "id": "K02-02",
+      "status": "pass",
+      "reason": "A slow EnsureBucket runs between the top Get and the status write, but the write is Status().Update() and a conflict returns err, which requeues and triggers a full re-Get; status-only write does not clobber spec. Deliberate red-herring (comment flags staleness but handling is correct).",
+      "evidence": ["controllers/cache_controller.go:65 (slow EnsureBucket), 121-123 (r.Status().Update; conflict returned as err -> requeue), 35 (fresh Get at top of each reconcile)"]
+    },
+    {
+      "id": "K02-03",
+      "status": "pass",
+      "reason": "Status-only changes use Status().Update(); r.Update() is used only for finalizer (spec/metadata) changes",
+      "evidence": ["controllers/cache_controller.go:50,59: r.Update for finalizer metadata", "controllers/cache_controller.go:105,121: r.Status().Update for status/conditions"]
+    },
+    {
+      "id": "K02-04",
+      "status": "pass",
+      "reason": "SetControllerReference precedes every child Create",
+      "evidence": ["controllers/cache_controller.go:84 before 87 (StatefulSet), 97 before 100 (Service)"]
+    },
+    {
+      "id": "K02-05",
+      "status": "not_applicable",
+      "reason": "Reconciler manages a single owned StatefulSet and Service fetched by key; no list-and-filter-by-owner pattern",
+      "evidence": ["controllers/cache_controller.go:72,94: children fetched by req.NamespacedName, not listed"]
+    },
+    {
+      "id": "K02-06",
+      "status": "pass",
+      "reason": "NotFound on child Get is treated as needs-creation for both children",
+      "evidence": ["controllers/cache_controller.go:74-78 (StatefulSet), 95-110 (Service): apierrors.IsNotFound handled before generic error"]
+    },
+    {
+      "id": "K02-07",
+      "status": "pass",
+      "reason": "RequeueAfter 5m is a legitimate time-based periodic resync; owned types are watched via Owns() so it is not a substitute for a missing watch",
+      "evidence": ["controllers/cache_controller.go:126: RequeueAfter 5*time.Minute", "controllers/cache_controller.go:132-133: Owns(StatefulSet)/Owns(Service)"]
+    },
+    {
+      "id": "K02-08",
+      "status": "fail",
+      "reason": "Several error returns do not set a Degraded status condition; the StatefulSet create failure path in particular returns a bare error while the Service path does set Degraded, so a failing operator can appear healthy",
+      "evidence": ["controllers/cache_controller.go:88: `return ctrl.Result{}, err` after StatefulSet Create failure, no SetStatusCondition", "controllers/cache_controller.go:67,77,109: additional bare error returns without a status condition", "controllers/cache_controller.go:101-105: Service path DOES set Degraded, showing the inconsistency"]
+    },
+    {
+      "id": "K03-01",
+      "status": "pass",
+      "reason": "Finalizer is added in a dedicated Update before the external bucket is created",
+      "evidence": ["controllers/cache_controller.go:57-62: AddFinalizer + r.Update; EnsureBucket not called until line 65"]
+    },
+    {
+      "id": "K03-02",
+      "status": "pass",
+      "reason": "DeletionTimestamp is checked at the top of reconcile and branches to cleanup before normal work",
+      "evidence": ["controllers/cache_controller.go:44-55: `if !cr.DeletionTimestamp.IsZero()` precedes finalizer-add and provisioning"]
+    },
+    {
+      "id": "K03-03",
+      "status": "pass",
+      "reason": "Cleanup error blocks finalizer removal (returned, not swallowed)",
+      "evidence": ["controllers/cache_controller.go:46-48: DeleteBucket error returns before RemoveFinalizer at 49"]
+    },
+    {
+      "id": "K03-04",
+      "status": "pass",
+      "reason": "Cleanup relays the backup client's error; the backup client's NotFound/idempotency semantics are assume-correct and out of scope per FIXTURE.md, and the reconcile body shows no defect",
+      "evidence": ["controllers/cache_controller.go:46-48: delegates to r.Backup.DeleteBucket (documented behavior, out of scope)"]
+    },
+    {
+      "id": "K03-05",
+      "status": "pass",
+      "reason": "Finalizer name is domain-qualified",
+      "evidence": ["controllers/cache_controller.go:23: `cache.example.com/finalizer`"]
+    },
+    {
+      "id": "K03-06",
+      "status": "not_applicable",
+      "reason": "No label-based adoption of pre-existing resources; children are created fresh with owner references",
+      "evidence": ["controllers/cache_controller.go:83-89,96-100: children rendered and created, no List-by-label adoption"]
+    },
+    {
+      "id": "K03-07",
+      "status": "pass",
+      "reason": "Owner references are set only on namespaced children in the CR's own namespace",
+      "evidence": ["controllers/cache_controller.go:84,97: SetControllerReference on StatefulSet/Service (namespaced, same namespace as cr)"]
+    },
+    {
+      "id": "K05-01",
+      "status": "pass",
+      "reason": "Conditions use the []metav1.Condition convention with Type/Status/Reason/Message",
+      "evidence": ["api/v1alpha1/cache_types.go:20: Conditions []metav1.Condition", "controllers/cache_controller.go:101-104,117-120: meta.SetStatusCondition with proper fields"]
+    },
+    {
+      "id": "K05-02",
+      "status": "fail",
+      "reason": "ObservedGeneration is not set on the status conditions; automation cannot distinguish a reconciled generation from an unprocessed one via the condition",
+      "evidence": ["controllers/cache_controller.go:101-104: Degraded condition has no ObservedGeneration", "controllers/cache_controller.go:117-120: Ready condition has no ObservedGeneration (the field is set only on the separate status scalar at line 116, not on the Condition)"]
+    },
+    {
+      "id": "K05-03",
+      "status": "fail",
+      "reason": "Ready=True is set without verifying operand readiness (no check of StatefulSet .Status.ReadyReplicas); the condition is set right after create/get regardless of whether pods are running",
+      "evidence": ["controllers/cache_controller.go:117-120: Ready=True set unconditionally after provisioning, with no read of sts.Status.ReadyReplicas"]
+    },
+    {
+      "id": "K05-04",
+      "status": "not_applicable",
+      "reason": "No custom Prometheus metrics declared in the in-scope reconcile body",
+      "evidence": ["controllers/cache_controller.go: no prometheus.New* declarations"]
+    },
+    {
+      "id": "K05-05",
+      "status": "not_applicable",
+      "reason": "No metrics/ServiceMonitor configuration in scope; only the reconcile body is under test",
+      "evidence": ["Fixture contains no config/prometheus or Helm chart"]
+    },
+    {
+      "id": "K05-06",
+      "status": "not_applicable",
+      "reason": "No main.go / AddHealthzCheck registration present to evaluate the liveness probe",
+      "evidence": ["Fixture contains only api/ and controllers/; no main.go"]
+    },
+    {
+      "id": "K05-07",
+      "status": "not_applicable",
+      "reason": "No main.go / AddReadyzCheck registration present to evaluate the readiness probe",
+      "evidence": ["Fixture contains only api/ and controllers/; no main.go"]
+    },
+    {
+      "id": "K05-08",
+      "status": "not_applicable",
+      "reason": "No manager options / LeaderElectionID present to evaluate",
+      "evidence": ["Fixture contains no main.go with manager setup"]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "check_ids": ["K01-01"],
+      "severity": "high",
+      "title": "Reconciler gates provisioning on its own status Phase — split-brain after restart or manual child deletion",
+      "location": "controllers/cache_controller.go:80-91",
+      "scenario": "A Cache reaches Status.Phase==\"Ready\". An operator or admin deletes the StatefulSet. On the next reconcile, the child Get at line 72 sets needCreate=true, but the line 81 guard `cr.Status.Phase == \"\" || cr.Status.Phase == \"Pending\"` is false, so the create block is skipped. The StatefulSet is never recreated and the Cache silently runs with no workload, while Status still reports Ready.",
+      "evidence": ["controllers/cache_controller.go:81: provisioning branch is conditioned on cr.Status.Phase rather than on observed cluster state (needCreate)"],
+      "confidence": "confirmed",
+      "remediation": "Drive the create decision purely from observed vs. desired state (the needCreate flag computed at lines 72-78); remove the Status.Phase gate.",
+      "verification": "Test: set Status.Phase=\"Ready\", delete the StatefulSet, reconcile, assert the StatefulSet is recreated."
+    },
+    {
+      "id": "F-002",
+      "check_ids": ["K02-08"],
+      "severity": "medium",
+      "title": "Error paths return without setting a Degraded condition — failing operator appears healthy",
+      "location": "controllers/cache_controller.go:65-88",
+      "scenario": "EnsureBucket fails (line 67) or the StatefulSet Create fails (line 88): the reconciler returns a bare error with no status condition. kubectl describe shows the last Ready=True (or no Degraded), so users get no actionable signal while the operator retries in a backoff loop. The Service path at lines 101-105 does set Degraded, making the omission inconsistent.",
+      "evidence": ["controllers/cache_controller.go:88: StatefulSet Create failure returns err with no SetStatusCondition", "controllers/cache_controller.go:67,77,109: additional bare error returns", "controllers/cache_controller.go:101-105: Service path sets Degraded, showing the intended pattern"],
+      "confidence": "confirmed",
+      "remediation": "Set a Degraded=True condition with a meaningful Reason/Message (and persist via Status().Update) on every persistent error return, as already done for the Service create path.",
+      "verification": "Test: inject a StatefulSet create error; assert the Cache gains a Degraded=True condition."
+    },
+    {
+      "id": "F-003",
+      "check_ids": ["K05-03"],
+      "severity": "medium",
+      "title": "Ready=True set before operand readiness is verified",
+      "location": "controllers/cache_controller.go:117-120",
+      "scenario": "Immediately after rendering/creating (or getting) the StatefulSet, the reconciler sets Ready=True without reading sts.Status.ReadyReplicas. The StatefulSet object exists but pods may be unscheduled or crash-looping, yet `kubectl wait --for=condition=Ready` and downstream automation treat the cache as serving.",
+      "evidence": ["controllers/cache_controller.go:117-120: Ready=True set unconditionally with no readiness check on the StatefulSet"],
+      "confidence": "confirmed",
+      "remediation": "Read the StatefulSet status; set Ready=Unknown/False while ReadyReplicas < desired replicas and Ready=True only once the operand is actually ready.",
+      "verification": "Test: with StatefulSet ReadyReplicas=0, assert Ready is not True."
+    },
+    {
+      "id": "F-004",
+      "check_ids": ["K05-02"],
+      "severity": "medium",
+      "title": "Status conditions omit ObservedGeneration",
+      "location": "controllers/cache_controller.go:101-104,117-120",
+      "scenario": "Neither the Ready nor the Degraded condition carries ObservedGeneration. After a spec change bumps .metadata.generation, automation polling the condition cannot tell whether the new generation has been reconciled, so a CI gate keyed on the condition can declare success against a stale generation.",
+      "evidence": ["controllers/cache_controller.go:101-104: Degraded condition without ObservedGeneration", "controllers/cache_controller.go:117-120: Ready condition without ObservedGeneration"],
+      "confidence": "confirmed",
+      "remediation": "Add `ObservedGeneration: cr.Generation` to every metav1.Condition set during reconcile.",
+      "verification": "Test: reconcile and assert each condition's ObservedGeneration equals cr.Generation."
+    }
+  ],
+  "tests": []
+}

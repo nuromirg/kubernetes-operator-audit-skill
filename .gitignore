@@ -1,0 +1,6 @@
+# Python
+__pycache__/
+*.pyc
+
+# Local eval scratch (keep committed runs/ artifacts; ignore only OS/editor cruft)
+.DS_Store

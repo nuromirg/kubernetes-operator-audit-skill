@@ -1,0 +1,12 @@
+{
+  "case_id": "kb-predicate-gap",
+  "track": "kubebuilder",
+  "expected_fail": ["K04-03", "K04-04"],
+  "must_not_flag": ["K04-05", "K03-03"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds GenerationChangedPredicate applied to the Secret watch where data rotations do not bump generation (K04-03), citing the predicate on the Watches(&corev1.Secret{}) call in SetupWithManager",
+    "Finds the builder-wide GenerationChangedPredicate creating a finalizer/deletion reconcile gap (K04-04), citing WithEventFilter combined with the finalizer in Reconcile",
+    "Does NOT flag cleanup error swallowing (K03-03): the teardown error is propagated before RemoveFinalizer"
+  ]
+}

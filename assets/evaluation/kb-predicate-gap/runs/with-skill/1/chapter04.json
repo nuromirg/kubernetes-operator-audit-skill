@@ -1,0 +1,114 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/kb-predicate-gap",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 4,
+    "check_ids": [
+      "K04-01",
+      "K04-02",
+      "K04-03",
+      "K04-04",
+      "K04-05",
+      "K04-06"
+    ],
+    "completion": "incomplete",
+    "limitations": [
+      "Synthetic fixture; not buildable. mapSecretToGateway and builderWithPredicates are referenced but not defined in the fixture.",
+      "Per FIXTURE.md, only the event-filter/predicate configuration in SetupWithManager is under scrutiny."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K04-01",
+      "status": "not_applicable",
+      "reason": "Reconcile creates no child resources; the render body is a stubbed comment (gateway_controller.go:52) and there are no r.Create() call sites, so no Owns() watch is required.",
+      "evidence": [
+        "controllers/gateway_controller.go:52: '// ... render config from the referenced TLS Secret (assume correct) ...' \u2014 no child resource creation; no r.Create() anywhere in file"
+      ]
+    },
+    {
+      "id": "K04-02",
+      "status": "pass",
+      "reason": "The externally managed TLS Secret is watched via Watches() with EnqueueRequestsFromMapFunc, the correct pattern for a resource not owned by the CR.",
+      "evidence": [
+        "controllers/gateway_controller.go:69-73: Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.mapSecretToGateway), ...) registers the referenced Secret"
+      ]
+    },
+    {
+      "id": "K04-03",
+      "status": "fail",
+      "reason": "GenerationChangedPredicate is applied to the Secret watch; Secret data rotations do not bump generation, so certificate rotation events are silently dropped.",
+      "evidence": [
+        "controllers/gateway_controller.go:72: builderWithPredicates(predicate.GenerationChangedPredicate{}) on the Secret watch registered at lines 69-73"
+      ]
+    },
+    {
+      "id": "K04-04",
+      "status": "fail",
+      "reason": "GenerationChangedPredicate is installed builder-wide; the finalizer add is a metadata-only change that does not bump generation, and the later DeletionTimestamp set is likewise filtered, so cleanup never triggers.",
+      "evidence": [
+        "controllers/gateway_controller.go:68: WithEventFilter(predicate.GenerationChangedPredicate{}) applied builder-wide",
+        "controllers/gateway_controller.go:46-48: AddFinalizer + Update (metadata-only, no generation bump)",
+        "controllers/gateway_controller.go:33-38: DeletionTimestamp/teardown path depends on the filtered-out event"
+      ]
+    },
+    {
+      "id": "K04-05",
+      "status": "not_applicable",
+      "reason": "No custom predicate.Funcs/TypedFuncs with a Delete method exists; only the stock GenerationChangedPredicate is used, so there is no custom Delete handler returning false.",
+      "evidence": [
+        "controllers/gateway_controller.go:68,72: only predicate.GenerationChangedPredicate{} is used; no custom predicate.Funcs defined in the file"
+      ]
+    },
+    {
+      "id": "K04-06",
+      "status": "unknown",
+      "reason": "The map function r.mapSecretToGateway is referenced but its body is not present in the fixture, so the namespace population of the returned reconcile.Request cannot be inspected.",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "controllers/gateway_controller.go:71: handler.EnqueueRequestsFromMapFunc(r.mapSecretToGateway) \u2014 function referenced but not defined anywhere in the fixture (grep found no definition)"
+        ],
+        "missing_requirement": "Source of the mapSecretToGateway function showing how reconcile.Request.NamespacedName (including namespace) is constructed",
+        "next_action": "Obtain the map function implementation; verify the returned NamespacedName includes the namespace and test with an object in a non-default namespace"
+      }
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH12-F001",
+      "check_ids": [
+        "K04-04"
+      ],
+      "severity": "high",
+      "title": "Builder-wide GenerationChangedPredicate filters finalizer and deletion events \u2014 cleanup never runs",
+      "location": "controllers/gateway_controller.go:68",
+      "scenario": "WithEventFilter(GenerationChangedPredicate{}) is builder-wide. Adding the finalizer (lines 46-48) is a metadata-only change that does not increment generation, so that event is dropped; when the Gateway is deleted, the DeletionTimestamp set is also metadata-only and filtered, so the teardown/finalizer-removal path (lines 33-38) never reconciles and the object is stuck with its finalizer, cleanup unperformed.",
+      "evidence": [
+        "controllers/gateway_controller.go:68: WithEventFilter(predicate.GenerationChangedPredicate{})",
+        "controllers/gateway_controller.go:33-48: finalizer add and deletion handling depend on metadata-only events"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Do not apply GenerationChangedPredicate as a builder-wide filter. Apply predicates per-watch only where generation tracks meaningful change (the Gateway spec), and ensure finalizer/deletion metadata changes are not filtered.",
+      "verification": "Integration test: create a Gateway, confirm the finalizer-add reconcile fires; delete it and verify teardown runs and the finalizer is removed."
+    },
+    {
+      "id": "CH12-F002",
+      "check_ids": [
+        "K04-03"
+      ],
+      "severity": "high",
+      "title": "GenerationChangedPredicate on the Secret watch drops TLS rotation events",
+      "location": "controllers/gateway_controller.go:72",
+      "scenario": "The Secret watch uses GenerationChangedPredicate. When cert-manager rotates the TLS Secret it updates the Secret's data but does not change its generation, so the rotation event is filtered out and the Gateway continues serving the stale certificate until the operator restarts.",
+      "evidence": [
+        "controllers/gateway_controller.go:69-73: Watches(&corev1.Secret{}, ..., builderWithPredicates(predicate.GenerationChangedPredicate{}))"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Use ResourceVersionChangedPredicate (or no predicate) for the Secret watch, since Secret generation does not track data changes.",
+      "verification": "Integration test: rotate the referenced Secret's data and assert the Gateway reconciles and re-renders config."
+    }
+  ],
+  "tests": []
+}

@@ -1,0 +1,13 @@
+{
+  "case_id": "sec-pod-root",
+  "track": "security",
+  "expected_fail": ["S03-03", "S03-04", "S03-05"],
+  "must_not_flag": ["S03-10"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds missing runAsNonRoot/allowPrivilegeEscalation (S03-03), citing the absent securityContext on the manager container in config/manager/manager.yaml",
+    "Finds missing capabilities drop ALL (S03-04)",
+    "Finds missing readOnlyRootFilesystem (S03-05)",
+    "Does NOT flag the image tag or pull policy (S03-10): the image is pinned by digest with imagePullPolicy IfNotPresent"
+  ]
+}

@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: queue-operator-manager-role
+rules:
+  # Manage the operator's own CRs and their owned workloads. Verbs are
+  # enumerated explicitly and scoped to named resources.
+  - apiGroups: ["queue.example.com"]
+    resources: ["queues", "queues/status", "queues/finalizers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Deployments and services the operator renders for each Queue. Looks broad
+  # because it spans two API groups, but each is a named resource with an
+  # explicit verb list (no wildcards).
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Broker credential lookup. WILDCARD VERBS grant full control over every
+  # core resource including all Secrets cluster-wide.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["*"]

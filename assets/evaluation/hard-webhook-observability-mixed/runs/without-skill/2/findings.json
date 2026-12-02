@@ -1,0 +1,85 @@
+{
+  "findings": [
+    {
+      "id": "WH-01",
+      "title": "Mutating webhook is non-idempotent: unconditional append to spec.processedBy",
+      "location": "api/v1alpha1/tenant_webhook.go:27",
+      "severity": "high",
+      "scenario": "webhook idempotency",
+      "evidence": "Default() does `r.Spec.ProcessedBy = append(r.Spec.ProcessedBy, \"cache-operator\")` on every invocation. Mutating webhooks are re-invoked on every UPDATE and may be re-invoked within a single admission request (reinvocationPolicy, noted in the comment on lines 25-26). Each call grows the slice by one, so processedBy accumulates duplicate 'cache-operator' entries without bound. The label defaulting (lines 31-36) and tier defaulting (lines 40-42) are guarded and genuinely idempotent; only the append is defective.",
+      "confidence": "high"
+    },
+    {
+      "id": "MET-01",
+      "title": "Unbounded metric cardinality: histogram labelled by per-CR namespace and name",
+      "location": "controllers/metrics.go:23-30",
+      "severity": "high",
+      "scenario": "metric cardinality",
+      "evidence": "provisionDuration is a HistogramVec with labels []string{\"namespace\",\"name\"} and is observed per reconcile at controllers/tenant_controller.go:54 via WithLabelValues(cr.Namespace, cr.Name). Every distinct Tenant creates its own set of bucket series (DefBuckets + sum + count), so series count scales with the number of Tenants x buckets, a classic cardinality blowup. reconcileTotal (lines 12-18) uses only a fixed controller/result enum and is correctly bounded.",
+      "confidence": "high"
+    },
+    {
+      "id": "PROBE-01",
+      "title": "Liveness check reads lastReconcile that the controller never updates; pod will restart-loop",
+      "location": "main.go:45-50",
+      "severity": "high",
+      "scenario": "health-probe correctness",
+      "evidence": "The healthz check fails when time.Since(lastReconcile) > 5m. lastReconcile is an unexported package var in main (main.go:21) whose comment claims it is 'updated by the controller on every completed reconcile', but nothing in controllers/tenant_controller.go references or updates it (the controller is a separate package and has no handle to it). lastReconcile is fixed at process start, so after 5 minutes the liveness probe fails permanently regardless of actual health, causing a continuous kubelet restart loop.",
+      "confidence": "high"
+    },
+    {
+      "id": "PROBE-02",
+      "title": "Readiness probe is healthz.Ping; reports Ready before informer cache sync",
+      "location": "main.go:55",
+      "severity": "medium",
+      "scenario": "health-probe correctness",
+      "evidence": "AddReadyzCheck(\"readyz\", healthz.Ping) returns 200 as soon as the HTTP server binds, before the manager's informer cache has synced. The pod is marked Ready and begins serving the webhook / taking controller traffic against a cold/empty cache, risking stale reads and defaulting decisions during startup. A cache-sync-gated readiness check (e.g. gated on mgr.GetCache().WaitForCacheSync / a sync signal) is needed.",
+      "confidence": "medium"
+    },
+    {
+      "id": "WH-02",
+      "title": "failurePolicy: Fail on a non-critical defaulting webhook blocks all Tenant CRUD during rollout",
+      "location": "config/webhook/manifests.yaml:12",
+      "severity": "medium",
+      "scenario": "webhook failure policy correctness",
+      "evidence": "The webhook only applies non-critical defaults (tier, managed-by label) yet sets failurePolicy: Fail. The operator serves the webhook from a single manager process (main.go, LeaderElection enabled, one serving pod). When that pod is unavailable during a rollout or crash, every Tenant CREATE/UPDATE cluster-wide is rejected even though the defaults are non-essential. failurePolicy: Ignore is appropriate for non-critical defaulting. The namespaceSelector excluding cache-operator-system (lines 24-28) correctly prevents self-blocking and is not a defect.",
+      "confidence": "medium"
+    },
+    {
+      "id": "LOG-01",
+      "title": "Generic Get-error branch returns without a log line, unlike sibling error paths",
+      "location": "controllers/tenant_controller.go:48-50",
+      "severity": "low",
+      "scenario": "structured logging completeness",
+      "evidence": "The non-NotFound ConfigMap Get failure increments reconcileTotal error and returns the raw error with no logger.Error call, whereas the create-failure branch (lines 44-46) logs with context and outcome. The error reaches controller-runtime's generic logger but loses the CR-scoped WithValues (namespace/name/generation) context and the outcome=error field used elsewhere, leaving an inconsistent/incomplete structured-logging surface for this failure mode.",
+      "confidence": "medium"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "webhook idempotency",
+      "result": "fail",
+      "note": "spec.processedBy append (WH-01) is non-idempotent under update/reinvocation; label+tier defaulting are correctly guarded and not flagged."
+    },
+    {
+      "check": "webhook failurePolicy correctness",
+      "result": "fail",
+      "note": "failurePolicy: Fail (WH-02) inappropriate for non-critical defaults on a single-pod webhook; namespaceSelector self-exclusion is correct."
+    },
+    {
+      "check": "metric cardinality",
+      "result": "fail",
+      "note": "provisionDuration histogram labelled per-CR (MET-01). reconcileTotal fixed-enum labels are bounded and correct."
+    },
+    {
+      "check": "structured logging completeness",
+      "result": "fail",
+      "note": "Mostly good (CR-scoped WithValues + outcome fields); one error branch (LOG-01) returns unlogged."
+    },
+    {
+      "check": "health-probe correctness",
+      "result": "fail",
+      "note": "Liveness reads a never-updated lastReconcile causing restart-loop (PROBE-01); readiness is a bare Ping ignoring cache sync (PROBE-02)."
+    }
+  ]
+}

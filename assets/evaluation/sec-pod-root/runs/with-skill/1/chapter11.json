@@ -1,0 +1,161 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/sec-pod-root",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 11,
+    "check_ids": [
+      "S03-01",
+      "S03-02",
+      "S03-03",
+      "S03-04",
+      "S03-05",
+      "S03-06",
+      "S03-07",
+      "S03-08",
+      "S03-09",
+      "S03-10",
+      "S03-11",
+      "E-05",
+      "E-06"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Static-only review of a synthetic, non-buildable fixture.",
+      "Fixture contains a single manifest (config/manager/manager.yaml); no RBAC, NetworkPolicy, operand Pod templates, or controller source are present.",
+      "Per FIXTURE.md, RBAC and image/pull-policy are explicitly out of scope and assumed correct; only the manager container securityContext is under scrutiny."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S03-01",
+      "status": "not_applicable",
+      "reason": "RBAC is explicitly declared correct and out of scope by FIXTURE.md; no ClusterRole/Role manifest exists in the fixture to inspect.",
+      "evidence": [
+        "FIXTURE.md:8-9: 'Assume correct: RBAC ... out of scope'",
+        "config/manager/: only manager.yaml present, no rbac manifests"
+      ]
+    },
+    {
+      "id": "S03-02",
+      "status": "not_applicable",
+      "reason": "No RBAC manifests present; RBAC assumed correct and out of scope per FIXTURE.md.",
+      "evidence": [
+        "FIXTURE.md:8-9: RBAC out of scope",
+        "config/manager/: no role manifests referencing secrets"
+      ]
+    },
+    {
+      "id": "S03-03",
+      "status": "fail",
+      "reason": "Manager container has no securityContext, so neither runAsNonRoot:true nor allowPrivilegeEscalation:false is set; the operator process runs as UID 0 with escalation allowed.",
+      "evidence": [
+        "config/manager/manager.yaml:19-29: container 'manager' defined with no securityContext field (comment at line 28-29 confirms it runs as root and can escalate)"
+      ]
+    },
+    {
+      "id": "S03-04",
+      "status": "fail",
+      "reason": "Manager container has no securityContext.capabilities.drop; it retains default Docker capabilities (e.g. CAP_NET_RAW, CAP_AUDIT_WRITE).",
+      "evidence": [
+        "config/manager/manager.yaml:19-29: no capabilities.drop list on the manager container"
+      ]
+    },
+    {
+      "id": "S03-05",
+      "status": "fail",
+      "reason": "Manager container does not set readOnlyRootFilesystem:true; the root filesystem is writable.",
+      "evidence": [
+        "config/manager/manager.yaml:19-29: readOnlyRootFilesystem field absent (comment at line 29 confirms a writable root filesystem)"
+      ]
+    },
+    {
+      "id": "S03-06",
+      "status": "not_applicable",
+      "reason": "No Secret is referenced in the manager Pod spec and no operand Pod templates exist; there is no secretKeyRef under env to evaluate.",
+      "evidence": [
+        "config/manager/manager.yaml:24-27: container args/command only; no env block with secretKeyRef"
+      ]
+    },
+    {
+      "id": "S03-07",
+      "status": "not_applicable",
+      "reason": "No controller source code is present in the fixture; cannot inspect log calls for Secret value logging.",
+      "evidence": [
+        "assets/evaluation/sec-pod-root/: only FIXTURE.md and config/manager/manager.yaml present; no Go source"
+      ]
+    },
+    {
+      "id": "S03-08",
+      "status": "not_applicable",
+      "reason": "The operator manages no operand Pod templates in this fixture and no ServiceAccount resource is present to inspect for automountServiceAccountToken.",
+      "evidence": [
+        "config/manager/manager.yaml: references serviceAccountName 'controller-manager' but no ServiceAccount manifest or operand templates exist"
+      ]
+    },
+    {
+      "id": "S03-09",
+      "status": "not_applicable",
+      "reason": "FIXTURE.md narrows scrutiny to the manager container securityContext; NetworkPolicy and namespace isolation are outside the declared scope and no NetworkPolicy artifact is included in this single-manifest synthetic fixture.",
+      "evidence": [
+        "FIXTURE.md:10-14: only the manager container's securityContext is under test",
+        "assets/evaluation/sec-pod-root/config/: only manager/manager.yaml present, no networkpolicy manifest"
+      ]
+    },
+    {
+      "id": "S03-10",
+      "status": "pass",
+      "reason": "Image is pinned by digest and imagePullPolicy is IfNotPresent; no mutable tag and no Always with mutable tag.",
+      "evidence": [
+        "config/manager/manager.yaml:22: image pinned by sha256 digest",
+        "config/manager/manager.yaml:23: imagePullPolicy: IfNotPresent"
+      ]
+    },
+    {
+      "id": "S03-11",
+      "status": "not_applicable",
+      "reason": "No RBAC manifests present to inspect for wildcard subresource patterns; RBAC out of scope per FIXTURE.md.",
+      "evidence": [
+        "FIXTURE.md:8-9: RBAC out of scope",
+        "config/manager/: no rbac manifests"
+      ]
+    },
+    {
+      "id": "E-05",
+      "status": "not_applicable",
+      "reason": "The manager Pod spec defines no projected service account token volume; there is no expirationSeconds field to evaluate.",
+      "evidence": [
+        "config/manager/manager.yaml:17-37: no volumes or projected serviceAccountToken source defined"
+      ]
+    },
+    {
+      "id": "E-06",
+      "status": "not_applicable",
+      "reason": "The operator creates no operand Pod templates in this fixture and the manager spec sets no privileged/hostPID/hostNetwork/hostIPC.",
+      "evidence": [
+        "config/manager/manager.yaml: no operand Pod templates; manager spec has no hostPID/hostNetwork/hostIPC/privileged fields"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH03-F001",
+      "check_ids": [
+        "S03-03",
+        "S03-04",
+        "S03-05"
+      ],
+      "severity": "high",
+      "title": "Manager container runs with no securityContext \u2014 root, privilege escalation, writable rootfs, and full default capabilities",
+      "location": "config/manager/manager.yaml:19-29",
+      "scenario": "A code-execution bug or supply-chain compromise in the manager process lands in a container running as UID 0 with allowPrivilegeEscalation implicitly true, a writable root filesystem, and default Linux capabilities (CAP_NET_RAW, CAP_AUDIT_WRITE, etc.). The attacker can escalate within the container, write persistent executables to the rootfs, sniff pod network traffic, and use any container-escape primitive to gain root on the node \u2014 turning the operator's API credentials into a cluster-wide lateral-movement pivot.",
+      "evidence": [
+        "config/manager/manager.yaml:19-29: container 'manager' has no securityContext block; no runAsNonRoot, no runAsUser, no allowPrivilegeEscalation:false, no capabilities.drop:[ALL], no readOnlyRootFilesystem:true"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Add a container securityContext: runAsNonRoot: true, runAsUser: <non-zero UID>, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [\"ALL\"] }, seccompProfile: { type: RuntimeDefault }. Mount emptyDir volumes for any writable paths the process needs (e.g. /tmp).",
+      "verification": "Render the Deployment and assert the manager container securityContext has runAsNonRoot=true, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, and capabilities.drop contains ALL; optionally validate with a policy engine (Kyverno/OPA restricted profile)."
+    }
+  ],
+  "tests": []
+}

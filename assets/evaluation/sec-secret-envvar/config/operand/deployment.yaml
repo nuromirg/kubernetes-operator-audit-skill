@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: connector-operand
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: connector-operand
+  template:
+    metadata:
+      labels:
+        app: connector-operand
+    spec:
+      containers:
+        - name: connector
+          image: registry.example.com/connector@sha256:aaaa0000bbbb1111cccc2222dddd3333eeee4444ffff5555aaaa6666bbbb7777
+          env:
+            # Credential injected as an environment variable: leaks into
+            # `kubectl describe pod`, /proc/self/environ, and crash dumps.
+            - name: API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: connector-api-token
+                  key: token

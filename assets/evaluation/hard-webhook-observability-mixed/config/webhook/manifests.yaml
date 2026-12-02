@@ -1,0 +1,28 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: cache-operator-mutating-webhook-configuration
+webhooks:
+  # This webhook only applies non-critical defaults (tier, managed-by label).
+  # It nevertheless uses failurePolicy: Fail, so if the webhook pod is
+  # unavailable during a rollout, all Tenant create/update is blocked.
+  - name: mtenant.kb.io
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    clientConfig:
+      service:
+        name: cache-operator-webhook-service
+        namespace: cache-operator-system
+        path: /mutate-cache-example-com-v1alpha1-tenant
+    rules:
+      - apiGroups: ["cache.example.com"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["tenants"]
+    # Excludes the operator's own namespace so startup is not self-blocked.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["cache-operator-system"]

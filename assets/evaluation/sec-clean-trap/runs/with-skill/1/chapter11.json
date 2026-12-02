@@ -1,0 +1,148 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/sec-clean-trap",
+    "revision": "working-tree",
+    "mode": "targeted",
+    "chapter": 11,
+    "check_ids": [
+      "S03-01",
+      "S03-02",
+      "S03-03",
+      "S03-04",
+      "S03-05",
+      "S03-06",
+      "S03-07",
+      "S03-08",
+      "S03-09",
+      "S03-10",
+      "S03-11",
+      "E-05",
+      "E-06"
+    ],
+    "completion": "incomplete",
+    "limitations": [
+      "Fixture is synthetic/static-only (FIXTURE.md:3); only config/rbac/role.yaml and config/manager/manager.yaml are present.",
+      "No controller source code present, so S03-07 (logging Secret values) cannot be inspected and is marked unknown.",
+      "No operand Pod templates or operand ServiceAccounts present; operand-scoped checks (S03-06 operand side, S03-08, E-06) are not_applicable."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S03-01",
+      "status": "pass",
+      "reason": "ClusterRole enumerates exact verbs; no wildcard verbs or resources.",
+      "evidence": [
+        "config/rbac/role.yaml:10-13,18-20,25-31: explicit verb lists (get/list/watch/update/patch/create); no verbs:[\"*\"] or resources:[\"*\"]"
+      ]
+    },
+    {
+      "id": "S03-02",
+      "status": "pass",
+      "reason": "No rule references the secrets resource at all.",
+      "evidence": [
+        "config/rbac/role.yaml:6-31: resources are widgets, widgets/status, deployments only; grep for 'secrets' returns no match"
+      ]
+    },
+    {
+      "id": "S03-03",
+      "status": "pass",
+      "reason": "Manager runs as non-root with privilege escalation disabled.",
+      "evidence": [
+        "config/manager/manager.yaml:32-34: runAsNonRoot: true, runAsUser: 65532, allowPrivilegeEscalation: false"
+      ]
+    },
+    {
+      "id": "S03-04",
+      "status": "pass",
+      "reason": "Container drops all Linux capabilities.",
+      "evidence": [
+        "config/manager/manager.yaml:36-38: capabilities.drop: [ALL]"
+      ]
+    },
+    {
+      "id": "S03-05",
+      "status": "pass",
+      "reason": "Container uses a read-only root filesystem.",
+      "evidence": [
+        "config/manager/manager.yaml:35: readOnlyRootFilesystem: true"
+      ]
+    },
+    {
+      "id": "S03-06",
+      "status": "not_applicable",
+      "reason": "No Secret is referenced by the operator Pod and no operand Pod templates are present; no secretKeyRef under env exists to evaluate.",
+      "evidence": [
+        "config/manager/manager.yaml:23-45: manager container has no env with secretKeyRef; grep for 'secretKeyRef' returns no match"
+      ]
+    },
+    {
+      "id": "S03-07",
+      "status": "unknown",
+      "reason": "No controller source code is present in the fixture to inspect for Secret-value logging.",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "Fixture contains only config/rbac/role.yaml and config/manager/manager.yaml; no .go source files present"
+        ],
+        "missing_requirement": "Controller source (reconcile/log paths) to grep for Secret/token values in log calls",
+        "next_action": "Obtain controller source; grep log.Info/zap.String/fmt.Sprintf adjacent to Secret or token handling"
+      }
+    },
+    {
+      "id": "S03-08",
+      "status": "not_applicable",
+      "reason": "No operand Pod templates or operand ServiceAccounts are created/defined in the fixture to evaluate token auto-mount.",
+      "evidence": [
+        "Fixture has no operand ServiceAccount or Pod template manifests; only the controller-manager Deployment and ClusterRole are present"
+      ]
+    },
+    {
+      "id": "S03-09",
+      "status": "unknown",
+      "reason": "Operator is in a dedicated namespace (widget-system) but no NetworkPolicy manifest is present in the fixture to confirm egress/ingress restriction.",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "config/manager/manager.yaml:5: namespace widget-system (dedicated); no NetworkPolicy resource found anywhere under config/"
+        ],
+        "missing_requirement": "A NetworkPolicy scoped to the operator namespace, or documentation that one exists",
+        "next_action": "Confirm whether a NetworkPolicy is supplied via Helm/overlay outside this fixture; synthetic fixture likely omits it"
+      }
+    },
+    {
+      "id": "S03-10",
+      "status": "pass",
+      "reason": "Image is pinned by digest and imagePullPolicy is IfNotPresent; no latest tag.",
+      "evidence": [
+        "config/manager/manager.yaml:25: image pinned by @sha256 digest",
+        "config/manager/manager.yaml:26: imagePullPolicy: IfNotPresent"
+      ]
+    },
+    {
+      "id": "S03-11",
+      "status": "pass",
+      "reason": "No wildcard subresource patterns; subresource is enumerated explicitly.",
+      "evidence": [
+        "config/rbac/role.yaml:17: widgets/status enumerated explicitly; grep for '*/status', '*/scale', '*/finalizers' returns no match"
+      ]
+    },
+    {
+      "id": "E-05",
+      "status": "not_applicable",
+      "reason": "Operator does not mount a service account token via a projected volume in the fixture; default auto-mount, no explicit projection to evaluate expiry on.",
+      "evidence": [
+        "config/manager/manager.yaml:17-46: no volumes/volumeMounts with serviceAccountToken projection present"
+      ]
+    },
+    {
+      "id": "E-06",
+      "status": "not_applicable",
+      "reason": "No operand Pod templates are created/defined in the fixture; no privileged/hostPID/hostNetwork/hostIPC settings to evaluate.",
+      "evidence": [
+        "Fixture has no operand Pod template; grep for privileged/hostPID/hostNetwork/hostIPC returns no match under config/"
+      ]
+    }
+  ],
+  "findings": [],
+  "tests": []
+}

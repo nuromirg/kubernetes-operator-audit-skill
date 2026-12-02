@@ -1,0 +1,67 @@
+{
+  "checks_assessment": [
+    {
+      "class": "webhook idempotency",
+      "result": "fail",
+      "note": "Default() appends to ProcessedBy unconditionally; label/tier defaults are presence-guarded and correct."
+    },
+    {
+      "class": "webhook failurePolicy correctness",
+      "result": "fail",
+      "note": "failurePolicy: Fail on a webhook that only sets non-critical defaults; blocks all Tenant CRUD on webhook outage."
+    },
+    {
+      "class": "metric cardinality",
+      "result": "fail",
+      "note": "provisionDuration HistogramVec is labelled by per-CR namespace/name (unbounded). reconcileTotal is a bounded enum and correct."
+    },
+    {
+      "class": "structured logging completeness",
+      "result": "pass",
+      "note": "namespace/name/generation attached and outcome field present on success and create-error paths; one non-create error path (line 49-50) omits a log line but identity context is still bound."
+    },
+    {
+      "class": "health probe correctness",
+      "result": "fail",
+      "note": "readyz uses healthz.Ping (ready before cache sync); liveness uses a real staleness checker and is correct."
+    }
+  ],
+  "findings": [
+    {
+      "id": "WH-01",
+      "title": "Non-idempotent webhook mutation: ProcessedBy appended unconditionally",
+      "location": "api/v1alpha1/tenant_webhook.go:27",
+      "severity": "high",
+      "scenario": "webhook idempotency",
+      "evidence": "r.Spec.ProcessedBy = append(r.Spec.ProcessedBy, \"cache-operator\") runs on every Default() call with no presence/dedup guard. Mutating webhooks are reinvoked within a single admission request (reinvocationPolicy) and fire on every UPDATE, so each create/update grows the slice, producing duplicate accumulating entries. Contrast lines 34-35 (label) and 40-41 (tier) which ARE presence-guarded and idempotent.",
+      "confidence": "high"
+    },
+    {
+      "id": "WH-02",
+      "title": "failurePolicy: Fail on a non-critical defaulting webhook blocks all Tenant CRUD on outage",
+      "location": "config/webhook/manifests.yaml:12",
+      "severity": "medium",
+      "scenario": "webhook failurePolicy correctness",
+      "evidence": "failurePolicy: Fail is set on mtenant.kb.io, which only defaults spec.tier and a managed-by label (tenant_webhook.go:21-42) - neither is a security/validation invariant. If the single webhook pod is unavailable (rollout, crash, leader-election gap), every Tenant CREATE/UPDATE is rejected. The namespaceSelector (lines 24-28) only protects cache-operator-system from self-blocking; all real tenant namespaces remain blocked. Ignore would fit non-critical defaults, or the Fail choice needs documented justification.",
+      "confidence": "high"
+    },
+    {
+      "id": "METRIC-01",
+      "title": "Unbounded metric cardinality: histogram labelled per-CR namespace/name",
+      "location": "controllers/metrics.go:29",
+      "severity": "medium",
+      "scenario": "metric cardinality",
+      "evidence": "provisionDuration HistogramVec declares labels [\"namespace\",\"name\"] and is observed with per-CR values at tenant_controller.go:54 (provisionDuration.WithLabelValues(cr.Namespace, cr.Name)). Each distinct Tenant creates a full set of histogram bucket series that is never reclaimed, so series count grows unbounded with the number of (incl. deleted) Tenants - a Prometheus TSDB memory/cardinality blowup. reconcileTotal (metrics.go:17, labels controller/result) is a bounded enum and is NOT a problem.",
+      "confidence": "high"
+    },
+    {
+      "id": "PROBE-01",
+      "title": "Readiness probe passes before informer cache sync; webhook admits against empty cache",
+      "location": "main.go:55",
+      "severity": "high",
+      "scenario": "health probe correctness",
+      "evidence": "AddReadyzCheck(\"readyz\", healthz.Ping) returns 200 as soon as the HTTP server is up, independent of informer cache sync. Because the same manager process serves the webhook (FIXTURE: single process), the pod is marked Ready and receives admission + reconcile traffic before caches are synced, so the controller/webhook operate against an empty cache (stale reads, spurious not-found). The correct pattern is mgr.GetCache().WaitForCacheSync or controller-runtime's built-in readiness. Liveness at main.go:45-50 is a genuine staleness checker and is correct - NOT flagged.",
+      "confidence": "high"
+    }
+  ]
+}

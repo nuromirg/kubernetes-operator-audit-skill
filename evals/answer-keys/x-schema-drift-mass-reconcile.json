@@ -1,0 +1,14 @@
+{
+  "case_id": "x-schema-drift-mass-reconcile",
+  "track": "cross",
+  "expected_fail": ["K01-05", "K01-06", "S07-07"],
+  "must_not_flag": ["K01-07", "K01-03", "K02-03"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds the maxRetries field with no validation markers (K01-05), citing the unmarked MaxRetries int32 in api/v1alpha1/queue_types.go with a stated 0..100 range",
+    "Finds CRD/type drift (K01-06), citing that visibilityTimeoutSeconds exists in queue_types.go but is absent from config/crd/bases/apps.example.com_queues.yaml",
+    "Finds the startup mass-reconcile burst (S07-07), citing the RunnableFunc in SetupWithManager that Lists and enqueues every Queue on start",
+    "Does NOT flag a missing status subresource (K01-07): status is enabled in both the type markers and the CRD",
+    "Does NOT flag quantity typing (K01-03): there are no resource.Quantity fields"
+  ]
+}

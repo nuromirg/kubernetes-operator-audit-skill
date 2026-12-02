@@ -1,0 +1,28 @@
+{
+  "name": "kubernetes-operator-audit-skill",
+  "version": "1.2.0",
+  "description": "Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. 132 checks across 16 chapters (kubebuilder + security tracks).",
+  "bin": {
+    "kubernetes-operator-audit-skill": "bin/install.js"
+  },
+  "files": [
+    "bin/",
+    "SKILL.md",
+    "references/",
+    "scripts/"
+  ],
+  "keywords": [
+    "claude",
+    "claude-code",
+    "opencode",
+    "agent-skill",
+    "kubernetes",
+    "operator",
+    "audit",
+    "security"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

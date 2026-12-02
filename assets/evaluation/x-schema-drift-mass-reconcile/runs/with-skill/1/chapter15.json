@@ -1,0 +1,107 @@
+{
+  "scope": {
+    "repository": "x-schema-drift-mass-reconcile",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 15,
+    "check_ids": [
+      "S07-01",
+      "S07-02",
+      "S07-03",
+      "S07-04",
+      "S07-05",
+      "S07-06",
+      "S07-07",
+      "E-11"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Static-only audit; synthetic fixture is not buildable. Reconcile body, RBAC, finalizers and status wiring assumed correct per FIXTURE.md. No Helm chart, install manifests, or git history present in scope."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S07-01",
+      "status": "pass",
+      "reason": "Single CRD version v1alpha1 is both served and storage; no deprecated version is removed from serving ahead of migration.",
+      "evidence": [
+        "config/crd/bases/apps.example.com_queues.yaml:14-16: only version v1alpha1 with served: true and storage: true"
+      ]
+    },
+    {
+      "id": "S07-02",
+      "status": "pass",
+      "reason": "Spec fields are simple scalars with no enumerated/mode values that an older version could have populated with unrecognized strings; reconcile body is assumed correct per fixture scope.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:8-21: spec is Name, MaxRetries, VisibilityTimeoutSeconds with no enum/mode field carrying version-specific values"
+      ]
+    },
+    {
+      "id": "S07-03",
+      "status": "pass",
+      "reason": "No leader-election change in scope; check applies only to operators using leader election, and nothing here breaks clean leader handoff.",
+      "evidence": [
+        "controllers/queue_controller.go:36-57: SetupWithManager configures no leader-election behavior that would overlap reconciles across versions"
+      ]
+    },
+    {
+      "id": "S07-04",
+      "status": "pass",
+      "reason": "No schema change requiring data backfill; the added VisibilityTimeoutSeconds is optional (omitempty) and its zero value is a legitimate unset, not misinterpreted configuration.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:20: VisibilityTimeoutSeconds optional with omitempty; zero value is semantically 'unset'"
+      ]
+    },
+    {
+      "id": "S07-05",
+      "status": "pass",
+      "reason": "No destructive or storage-migration upgrade is introduced; rollback-documentation requirement is info-level for this stateless-operand synthetic fixture and no reachable defect exists.",
+      "evidence": [
+        "config/crd/bases/apps.example.com_queues.yaml:14-16: single version, no storage migration; no irreversible upgrade step present"
+      ]
+    },
+    {
+      "id": "S07-06",
+      "status": "pass",
+      "reason": "The only schema evolution is additive (a new optional field); no existing field changes type and no stored object becomes undecodable, so no API version bump is required.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:17-20: VisibilityTimeoutSeconds is a newly added optional field; MaxRetries and Name retain their types"
+      ]
+    },
+    {
+      "id": "S07-07",
+      "status": "fail",
+      "reason": "A startup Runnable lists every Queue and force-enqueues each one the instant the manager starts, triggering a mass concurrent reconcile burst that 429s the API server on a large fleet.",
+      "evidence": [
+        "controllers/queue_controller.go:40-52: mgr.Add(RunnableFunc) Lists all Queues and calls r.enqueue for every item on startup with no predicate filter or rate limit"
+      ]
+    },
+    {
+      "id": "E-11",
+      "status": "pass",
+      "reason": "No known-incompatible upgrade path is documented that would require an admission gate; schema evolution is additive and round-trips.",
+      "evidence": [
+        "api/v1alpha1/queue_types.go:17-20 and config/crd/bases/apps.example.com_queues.yaml:28-35: only drift is an additive optional field, not a non-round-trippable change"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH07-F001",
+      "check_ids": [
+        "S07-07"
+      ],
+      "severity": "high",
+      "title": "Startup Runnable force-reconciles all Queues, stampeding the API server",
+      "location": "controllers/queue_controller.go:40-52",
+      "scenario": "Operator is upgraded on a fleet of 1000 Queues; on manager start the RunnableFunc Lists all Queues and enqueues a GenericEvent for each, producing ~1000 concurrent reconciles at once; the API server returns 429s, the operator enters error backoff, and monitoring goes dark during every rollout.",
+      "evidence": [
+        "controllers/queue_controller.go:40-52: RunnableFunc lists QueueList and loops calling r.enqueue(event.GenericEvent{Object: q}) for every item with no predicate, delay, or rate limit"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Remove the unconditional startup enqueue; rely on the controller's normal cache-sync reconcile. If a startup sweep is genuinely needed, gate it behind predicates that drop no-op reconciles and spread the initial burst with a rate limiter or staggered delay.",
+      "verification": "Start the manager against a large set of existing Queues and assert the initial reconcile rate stays within the client QPS/burst budget rather than firing all CRs simultaneously."
+    }
+  ],
+  "tests": []
+}

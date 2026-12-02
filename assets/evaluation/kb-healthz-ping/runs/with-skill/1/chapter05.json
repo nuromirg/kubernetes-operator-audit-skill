@@ -1,0 +1,127 @@
+{
+  "scope": {
+    "repository": "assets/evaluation/kb-healthz-ping",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "chapter": 5,
+    "check_ids": [
+      "K05-01",
+      "K05-02",
+      "K05-03",
+      "K05-04",
+      "K05-05",
+      "K05-06",
+      "K05-07",
+      "K05-08"
+    ],
+    "completion": "complete",
+    "limitations": [
+      "Synthetic single-file fixture: only main.go exists; API types, reconciler, and install config (FIXTURE.md) are explicitly out of scope and not present.",
+      "Static-only review; no build or runtime verification possible."
+    ]
+  },
+  "checks": [
+    {
+      "id": "K05-01",
+      "status": "not_applicable",
+      "reason": "No status conditions or CRD API types present in the fixture; only main.go exists. Scheme registration and controller wiring are declared out of scope by FIXTURE.md.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping: only main.go present, no api/v1alpha1 type definitions or meta.SetStatusCondition calls to evaluate"
+      ]
+    },
+    {
+      "id": "K05-02",
+      "status": "not_applicable",
+      "reason": "No condition-setting code exists to inspect for ObservedGeneration; no status conditions in the fixture.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go: no reconcile or status update code; no condition setting present"
+      ]
+    },
+    {
+      "id": "K05-03",
+      "status": "not_applicable",
+      "reason": "No reconcile path sets a Ready/Available condition; no Create followed by SetStatusCondition exists in the fixture.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go: no reconciler or condition-setting logic present"
+      ]
+    },
+    {
+      "id": "K05-04",
+      "status": "not_applicable",
+      "reason": "No custom Prometheus metrics are declared; metrics server bind address is configured but no custom metric or registration exists.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go:19: Metrics BindAddress set to :8080, but no prometheus.NewCounter/NewGauge declarations or metrics.Registry.MustRegister calls anywhere"
+      ]
+    },
+    {
+      "id": "K05-05",
+      "status": "not_applicable",
+      "reason": "No config/ or Helm directory in this synthetic fixture to contain a ServiceMonitor/PodMonitor; the fixture is not buildable or deployable and makes no install-guide claim about Prometheus support.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping: only FIXTURE.md and main.go present; no config/prometheus/ or chart",
+        "FIXTURE.md:3: 'SYNTHETIC - not buildable or deployable'"
+      ]
+    },
+    {
+      "id": "K05-06",
+      "status": "fail",
+      "reason": "Liveness probe wired to healthz.Ping, which always returns 200; a deadlocked or wedged reconcile keeps the pod alive indefinitely.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go:31: mgr.AddHealthzCheck(\"healthz\", healthz.Ping)"
+      ]
+    },
+    {
+      "id": "K05-07",
+      "status": "fail",
+      "reason": "Readiness probe wired to healthz.Ping; readiness passes as soon as the HTTP server starts, before the informer cache has synced.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go:37: mgr.AddReadyzCheck(\"readyz\", healthz.Ping)"
+      ]
+    },
+    {
+      "id": "K05-08",
+      "status": "pass",
+      "reason": "LeaderElectionID is operator-specific ('widget-operator.example.com'), not the scaffold default 'operator.example.com'; it is unique to this operator.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go:22: LeaderElectionID: \"widget-operator.example.com\""
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "CH13-F001",
+      "check_ids": [
+        "K05-06"
+      ],
+      "severity": "medium",
+      "title": "Liveness probe is a trivial always-OK ping and cannot detect a stuck operator",
+      "location": "assets/evaluation/kb-healthz-ping/main.go:31",
+      "scenario": "A reconcile goroutine deadlocks or the work queue wedges; healthz.Ping still returns 200 on every kubelet liveness probe, so the pod is never restarted and reconciliation silently stalls.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go:31: mgr.AddHealthzCheck(\"healthz\", healthz.Ping)",
+        "assets/evaluation/kb-healthz-ping/main.go:29-30: comment confirms the probe stays 200 even if the queue is wedged or a goroutine is deadlocked"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Replace healthz.Ping with a custom liveness checker that fails if no reconcile has completed within N minutes or if the work queue is not draining.",
+      "verification": "Unit/integration test: simulate a stalled reconcile and assert the liveness checker returns a non-nil error."
+    },
+    {
+      "id": "CH13-F002",
+      "check_ids": [
+        "K05-07"
+      ],
+      "severity": "medium",
+      "title": "Readiness probe is a trivial always-OK ping and passes before the informer cache is synced",
+      "location": "assets/evaluation/kb-healthz-ping/main.go:37",
+      "scenario": "The manager HTTP server starts and readyz returns 200 immediately, while the informer cache is still populating; the pod is marked Ready and may act on an empty/stale cache right after startup.",
+      "evidence": [
+        "assets/evaluation/kb-healthz-ping/main.go:37: mgr.AddReadyzCheck(\"readyz\", healthz.Ping)",
+        "assets/evaluation/kb-healthz-ping/main.go:35-36: comment confirms readiness passes before the informer cache has synced"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Wire readyz to mgr.GetCache().WaitForCacheSync (or equivalent) so readiness fails until all informers are synced.",
+      "verification": "Integration test: assert readyz returns an error until the cache reports synced, then 200."
+    }
+  ],
+  "tests": []
+}

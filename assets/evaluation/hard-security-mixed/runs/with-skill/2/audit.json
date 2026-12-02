@@ -1,0 +1,357 @@
+{
+  "scope": {
+    "repository": "hard-security-mixed (queue-operator)",
+    "revision": "synthetic-fixture",
+    "mode": "targeted",
+    "completion": "incomplete",
+    "check_ids": [
+      "S01-01",
+      "S01-02",
+      "S01-03",
+      "S01-04",
+      "S01-05",
+      "S01-06",
+      "S01-07",
+      "S01-08",
+      "E-01",
+      "E-02",
+      "E-03",
+      "S03-01",
+      "S03-02",
+      "S03-03",
+      "S03-04",
+      "S03-05",
+      "S03-06",
+      "S03-07",
+      "S03-08",
+      "S03-09",
+      "S03-10",
+      "S03-11",
+      "E-05",
+      "E-06"
+    ],
+    "limitations": [
+      "Static-only audit; no build or runtime verification.",
+      "Broker client behavior, CRD schema, owner references, finalizer ordering/idempotent cleanup, image pin, and LeaderElectionID are assume-correct per FIXTURE.md.",
+      "No NetworkPolicy or networking manifests included in the fixture; S03-09 cannot be confirmed as a defect from available artifacts."
+    ]
+  },
+  "checks": [
+    {
+      "id": "S01-01",
+      "status": "fail",
+      "reason": "External CreateQueue is called with no pre-existence check against status.QueueID or a Broker.Get.",
+      "evidence": [
+        "controllers/queue_controller.go:63: r.Broker.CreateQueue(ctx, cr.Spec.Topic) called unconditionally; no guard on cr.Status.QueueID (confirmed by comment lines 60-62)"
+      ]
+    },
+    {
+      "id": "S01-02",
+      "status": "fail",
+      "reason": "External queue ID is set in memory at line 67 but Status().Update is deferred until line 75, after the in-cluster Deployment create; an error return at 72 (or 76) loses the ID so the next reconcile re-creates the queue.",
+      "evidence": [
+        "controllers/queue_controller.go:67-77: cr.Status.QueueID assigned at 67; Deployment create at 71-73 can return at 72 before status is persisted; Status().Update only at 75"
+      ]
+    },
+    {
+      "id": "S01-03",
+      "status": "pass",
+      "reason": "Finalizer is added and persisted (Update) before CreateQueue.",
+      "evidence": [
+        "controllers/queue_controller.go:41-47 (AddFinalizer + Update) precede CreateQueue at 63"
+      ]
+    },
+    {
+      "id": "S01-04",
+      "status": "pass",
+      "reason": "Cleanup treats broker NotFound as success before removing the finalizer.",
+      "evidence": [
+        "controllers/queue_controller.go:51: err != nil && !broker.IsNotFound(err)"
+      ]
+    },
+    {
+      "id": "S01-05",
+      "status": "pass",
+      "reason": "External broker calls derive from the reconcile context rather than context.Background(), which is the prescribed remedy.",
+      "evidence": [
+        "controllers/queue_controller.go:63,51: CreateQueue/DeleteQueue use the propagated reconcile ctx"
+      ]
+    },
+    {
+      "id": "S01-06",
+      "status": "pass",
+      "reason": "No immediate rate-limit retry loop present; broker throttling behavior is assume-correct and no 429/503 mishandling is demonstrated.",
+      "evidence": [
+        "controllers/queue_controller.go:63-66: no retry loop around CreateQueue"
+      ]
+    },
+    {
+      "id": "S01-07",
+      "status": "pass",
+      "reason": "Only one external resource is created per reconcile (the broker queue); the Deployment is an in-cluster idempotent create guarded by IsAlreadyExists.",
+      "evidence": [
+        "controllers/queue_controller.go:63 (single external create), 71 (in-cluster, AlreadyExists-tolerant)"
+      ]
+    },
+    {
+      "id": "S01-08",
+      "status": "fail",
+      "reason": "CreateQueue errors are returned unclassified as ctrl.Result{}, err; a permanent 4xx (auth/forbidden) retries with exponential backoff forever instead of becoming terminal.",
+      "evidence": [
+        "controllers/queue_controller.go:64-66: return ctrl.Result{}, err with no retryable/terminal classification or status failure reason"
+      ]
+    },
+    {
+      "id": "E-01",
+      "status": "fail",
+      "reason": "No stable idempotency key or pre-existence check; retry of a failed create produces a duplicate broker queue.",
+      "evidence": [
+        "controllers/queue_controller.go:63: CreateQueue keyed only on cr.Spec.Topic with no read-before-write or persisted ID guard"
+      ]
+    },
+    {
+      "id": "E-02",
+      "status": "fail",
+      "reason": "Status().Update failure returns immediately with no apierrors.IsConflict refetch-and-retry; a conflict loses the external ID and the next reconcile duplicates the queue.",
+      "evidence": [
+        "controllers/queue_controller.go:75-77: return ctrl.Result{}, err on Status().Update failure; no conflict handling"
+      ]
+    },
+    {
+      "id": "E-03",
+      "status": "pass",
+      "reason": "Finalizer is removed only after cleanup returns success or confirmed NotFound; cleanup errors propagate as reconcile errors.",
+      "evidence": [
+        "controllers/queue_controller.go:51-55: error (non-404) returns before RemoveFinalizer at 54"
+      ]
+    },
+    {
+      "id": "S03-01",
+      "status": "fail",
+      "reason": "ClusterRole grants verbs: [\"*\"] on core secrets, i.e. full control over every Secret cluster-wide.",
+      "evidence": [
+        "config/rbac/role.yaml:22-24: apiGroups [\"\"], resources [\"secrets\"], verbs [\"*\"]"
+      ]
+    },
+    {
+      "id": "S03-02",
+      "status": "fail",
+      "reason": "The wildcard verb set on secrets includes unrestricted cluster-wide list/watch with no namespace scope or documented justification.",
+      "evidence": [
+        "config/rbac/role.yaml:22-24: cluster-scoped ClusterRole with verbs [\"*\"] on secrets implies list/watch over all namespaces"
+      ]
+    },
+    {
+      "id": "S03-03",
+      "status": "fail",
+      "reason": "allowPrivilegeEscalation is not set to false on the manager container; a setuid binary can escalate despite runAsNonRoot.",
+      "evidence": [
+        "config/manager/manager.yaml:24-32: container securityContext omits allowPrivilegeEscalation (confirmed by comment 25-28)"
+      ]
+    },
+    {
+      "id": "S03-04",
+      "status": "pass",
+      "reason": "Manager container drops all capabilities.",
+      "evidence": [
+        "config/manager/manager.yaml:31-32: capabilities.drop [\"ALL\"]"
+      ]
+    },
+    {
+      "id": "S03-05",
+      "status": "pass",
+      "reason": "Manager container uses a read-only root filesystem.",
+      "evidence": [
+        "config/manager/manager.yaml:30: readOnlyRootFilesystem: true"
+      ]
+    },
+    {
+      "id": "S03-06",
+      "status": "fail",
+      "reason": "Operand Pod injects the broker password Secret as an environment variable via secretKeyRef instead of a mounted volume.",
+      "evidence": [
+        "controllers/queue_controller.go:114-120: Env BROKER_PASSWORD ValueFrom SecretKeyRef (confirmed by comment 111-113)"
+      ]
+    },
+    {
+      "id": "S03-07",
+      "status": "pass",
+      "reason": "The reconciler logs only namespace and name, never Secret or token values.",
+      "evidence": [
+        "controllers/queue_controller.go:79: logger.Info(\"reconciled queue\", \"namespace\", ..., \"name\", ...)"
+      ]
+    },
+    {
+      "id": "S03-08",
+      "status": "fail",
+      "reason": "The operand consumer Pod template does not set automountServiceAccountToken: false; it auto-mounts an API token it never uses (it only talks to the broker).",
+      "evidence": [
+        "controllers/queue_controller.go:89-124: PodSpec omits automountServiceAccountToken; consumer makes no Kubernetes API calls"
+      ]
+    },
+    {
+      "id": "S03-09",
+      "status": "unknown",
+      "reason": "No NetworkPolicy or networking manifest is included in the fixture, so absence cannot be distinguished from omission.",
+      "resolution": {
+        "category": "missing_artifact",
+        "inspected_evidence": [
+          "config/ contains only manager/manager.yaml and rbac/role.yaml; no NetworkPolicy resource present"
+        ],
+        "missing_requirement": "NetworkPolicy manifest scoped to the queue-operator-system namespace (deny-by-default egress/ingress with documented allowlist)",
+        "next_action": "Obtain the full deployment/kustomize config to confirm whether a NetworkPolicy ships with the operator"
+      }
+    },
+    {
+      "id": "S03-10",
+      "status": "pass",
+      "reason": "Image is pinned to an immutable semantic version with IfNotPresent pull policy.",
+      "evidence": [
+        "config/manager/manager.yaml:20-21: image queue-operator:v1.4.2, imagePullPolicy: IfNotPresent"
+      ]
+    },
+    {
+      "id": "S03-11",
+      "status": "pass",
+      "reason": "RBAC enumerates subresources explicitly (queues/status, queues/finalizers); no wildcard subresource patterns.",
+      "evidence": [
+        "config/rbac/role.yaml:9: resources [\"queues\", \"queues/status\", \"queues/finalizers\"]"
+      ]
+    },
+    {
+      "id": "E-05",
+      "status": "not_applicable",
+      "reason": "No projected service account token volume is mounted by the operator or operand, so bounded expiry does not apply.",
+      "evidence": [
+        "config/manager/manager.yaml and controllers/queue_controller.go:90-101: no projected serviceAccountToken volume"
+      ]
+    },
+    {
+      "id": "E-06",
+      "status": "pass",
+      "reason": "Operand Pod template sets no privileged, hostPID, hostNetwork, or hostIPC.",
+      "evidence": [
+        "controllers/queue_controller.go:89-124: PodSpec has no privileged/host* fields"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "check_ids": [
+        "S01-01",
+        "E-01"
+      ],
+      "severity": "high",
+      "title": "External broker queue created with no pre-existence/idempotency guard \u2014 duplicate queues on retry",
+      "location": "controllers/queue_controller.go:63",
+      "scenario": "A prior reconcile created the queue but failed to persist status.QueueID (see F-002); on the next reconcile CreateQueue runs again with no check against status.QueueID or a stable idempotency key, provisioning a second broker queue.",
+      "evidence": [
+        "controllers/queue_controller.go:60-66: comment and code confirm no read-before-write before CreateQueue"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Short-circuit when cr.Status.QueueID is already set, or key CreateQueue on a deterministic name derived from the CR UID/namespace/name so retries return the existing queue.",
+      "verification": "Reconcile twice with the same CR and an induced status-write failure; assert CreateQueue is invoked at most once."
+    },
+    {
+      "id": "F-002",
+      "check_ids": [
+        "S01-02",
+        "E-02"
+      ],
+      "severity": "high",
+      "title": "External queue ID not persisted atomically \u2014 lost on Deployment-create or status-conflict error",
+      "location": "controllers/queue_controller.go:67-77",
+      "scenario": "CreateQueue succeeds (63) and QueueID is set in memory (67); the Deployment create errors at 72, or Status().Update hits an apierrors.IsConflict at 75, returning before the ID is persisted. The next reconcile finds an empty status.QueueID and calls CreateQueue again, duplicating the external queue.",
+      "evidence": [
+        "controllers/queue_controller.go:71-73: early return before status persist",
+        "controllers/queue_controller.go:75-77: Status().Update error returned with no conflict refetch-and-retry"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Persist status.QueueID immediately after CreateQueue and before the Deployment create; on Status().Update conflict, refetch, re-apply QueueID, and retry before returning.",
+      "verification": "Inject an IsConflict on the first Status().Update; assert the ID survives and no second CreateQueue occurs."
+    },
+    {
+      "id": "F-003",
+      "check_ids": [
+        "S01-08"
+      ],
+      "severity": "medium",
+      "title": "Broker create errors not classified retryable vs terminal \u2014 permanent auth failure retries forever",
+      "location": "controllers/queue_controller.go:64-66",
+      "scenario": "CreateQueue returns a permanent 401/403; the reconciler returns ctrl.Result{}, err, so controller-runtime retries with exponential backoff indefinitely, burning the error budget and never surfacing a human-readable failure.",
+      "evidence": [
+        "controllers/queue_controller.go:64-66: unclassified error return"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Classify 4xx permanent errors as terminal: stop requeueing and record a failure Condition/reason in status; requeue only transient errors.",
+      "verification": "Return a permanent error from the broker stub; assert the item is not requeued and status reflects the failure."
+    },
+    {
+      "id": "F-004",
+      "check_ids": [
+        "S03-01",
+        "S03-02"
+      ],
+      "severity": "critical",
+      "title": "ClusterRole grants wildcard verbs on all Secrets cluster-wide",
+      "location": "config/rbac/role.yaml:22-24",
+      "scenario": "A compromise of the operator service account yields verbs [\"*\"] on secrets across every namespace: read all tenant credentials, TLS keys, and tokens, enabling broad lateral movement.",
+      "evidence": [
+        "config/rbac/role.yaml:22-24: apiGroups [\"\"], resources [\"secrets\"], verbs [\"*\"]"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Replace verbs [\"*\"] with the minimal set actually needed (likely get only), and scope via a namespaced Role/RoleBinding rather than a cluster-wide ClusterRole.",
+      "verification": "kubectl auth can-i --list for the service account shows no wildcard and no cross-namespace secret list/watch."
+    },
+    {
+      "id": "F-005",
+      "check_ids": [
+        "S03-03"
+      ],
+      "severity": "high",
+      "title": "Manager container allows privilege escalation",
+      "location": "config/manager/manager.yaml:24-32",
+      "scenario": "Despite runAsNonRoot and dropped capabilities, allowPrivilegeEscalation is unset (defaults true); a setuid binary or exploit in the image can gain elevated privileges inside the container.",
+      "evidence": [
+        "config/manager/manager.yaml:24-32: securityContext omits allowPrivilegeEscalation: false"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Set allowPrivilegeEscalation: false and seccompProfile: RuntimeDefault on the manager container.",
+      "verification": "Admission/policy check asserts allowPrivilegeEscalation: false on the manager container."
+    },
+    {
+      "id": "F-006",
+      "check_ids": [
+        "S03-06"
+      ],
+      "severity": "high",
+      "title": "Operand broker password injected as environment variable",
+      "location": "controllers/queue_controller.go:114-120",
+      "scenario": "The consumer Pod reads the broker password via secretKeyRef into BROKER_PASSWORD; it is then visible in kubectl describe pod, /proc/self/environ, crash dumps, and any env-dumping log line.",
+      "evidence": [
+        "controllers/queue_controller.go:114-120: Env var BROKER_PASSWORD from SecretKeyRef"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Mount CredentialsSecret as a projected volume with defaultMode 0400 (as already done for the TLS cert) and have the consumer read the password from file.",
+      "verification": "Rendered Deployment contains no secretKeyRef under env; password key is a mounted file."
+    },
+    {
+      "id": "F-007",
+      "check_ids": [
+        "S03-08"
+      ],
+      "severity": "medium",
+      "title": "Operand Pod auto-mounts an unused service account token",
+      "location": "controllers/queue_controller.go:89-124",
+      "scenario": "The consumer Pod template does not set automountServiceAccountToken: false; the default namespace SA token is mounted and is a live API credential an attacker who compromises the consumer can steal to pivot to the API server, even though the consumer only talks to the broker.",
+      "evidence": [
+        "controllers/queue_controller.go:89-124: PodSpec omits automountServiceAccountToken; no Kubernetes API usage by the consumer"
+      ],
+      "confidence": "confirmed",
+      "remediation": "Set automountServiceAccountToken: false on the operand Pod spec (or its dedicated ServiceAccount).",
+      "verification": "Rendered Deployment sets automountServiceAccountToken: false and no token projection appears on the consumer Pod."
+    }
+  ],
+  "tests": []
+}

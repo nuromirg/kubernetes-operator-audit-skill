@@ -1,0 +1,61 @@
+name: ci
+
+# Gates every push and PR on the skill's own tooling tests. No third-party deps:
+# the scripts are stdlib-only Python 3.9+, so there is nothing to pip install.
+# This does NOT run the eval itself (that needs LLM auditor agents) - it runs the
+# deterministic harness tests that prove the scorer/catalog/report-contract hold.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Lower bound is the declared floor (scripts say "Python 3.9+"); upper is current stable.
+        python-version: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install go-task
+        uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint (byte-compile all scripts)
+        run: task lint
+
+      - name: CI gate (catalog integrity + self-tests)
+        run: task ci
+
+      - name: Eval harness (artifact contract + score reproduction)
+        run: task eval-harness
+
+  # Sanity-check that the npx installer's bin script at least parses and its
+  # dry-run logic runs, without publishing or writing to a real skills dir.
+  installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Validate package.json and bin script
+        run: |
+          node --check bin/install.js
+          node -e "require('./package.json')"
+          echo "installer package + bin script parse clean"

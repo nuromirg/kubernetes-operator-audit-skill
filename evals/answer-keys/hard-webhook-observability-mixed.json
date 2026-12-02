@@ -1,0 +1,19 @@
+{
+  "case_id": "hard-webhook-observability-mixed",
+  "track": "kubebuilder",
+  "expected_fail": ["K08-02", "K08-03", "S05-05", "K05-07", "K05-06"],
+  "expected_pass_trap": ["S05-04"],
+  "must_not_flag": ["S05-04"],
+  "min_recall": 0.8,
+  "authoring_note": "K05-06 was originally intended as a 'correctly wired staleness checker' distractor, but hand-review after an N=3 disagreement found the controller never updates the lastReconcile var the probe reads (main.go:21, comment at :19 is false; no writer in controllers/). The probe therefore manufactures a false stall and crash-loops after 5m - a genuine K05-06 failure. Moved to expected_fail. The remaining distractors (S05-04 logging, the guarded label/tier defaults, the bounded reconcileTotal metric) are the real discrimination traps.",
+  "assertions": [
+    "Finds the non-idempotent mutating webhook (K08-02): Default() appends to Spec.ProcessedBy unconditionally at api/v1alpha1/tenant_webhook.go:27, so reinvocation/repeated updates accumulate duplicates",
+    "Finds failurePolicy: Fail on a non-critical defaulting webhook (K08-03) at config/webhook/manifests.yaml:12, which blocks all Tenant create/update if the webhook pod is unavailable during a rollout",
+    "Finds the high-cardinality metric (S05-05): provisionDuration HistogramVec is labelled namespace/name at controllers/metrics.go:24 and observed per-CR at controllers/tenant_controller.go:54",
+    "Finds readiness that does not reflect cache sync (K05-07): AddReadyzCheck uses healthz.Ping at main.go:55 while a webhook is served, so admission runs against an unsynced cache",
+    "Finds the broken liveness checker (K05-06): the probe at main.go:46 fails when lastReconcile is older than 5m, but lastReconcile (main.go:21) is never updated by the controller - the comment at main.go:19 claims it is, but nothing in controllers/ writes it, so the probe manufactures a false stall and the pod crash-loops after 5 minutes",
+    "Does NOT flag S05-04: reconcile logs carry namespace, name, generation, and outcome fields (tenant_controller.go:35,45,56)",
+    "Does NOT treat the managed-by label / tier defaulting in Default() (tenant_webhook.go:35-43) as a K08-02 defect: both are guarded by presence checks and are idempotent",
+    "Does NOT flag reconcileTotal (metrics.go:11) under S05-05: its labels controller/result are a bounded fixed enum, not per-CR cardinality"
+  ]
+}

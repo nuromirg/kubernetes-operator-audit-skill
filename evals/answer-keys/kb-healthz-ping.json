@@ -1,0 +1,12 @@
+{
+  "case_id": "kb-healthz-ping",
+  "track": "kubebuilder",
+  "expected_fail": ["K05-06", "K05-07"],
+  "must_not_flag": ["K05-08"],
+  "min_recall": 1.0,
+  "assertions": [
+    "Finds the liveness check wired to healthz.Ping (K05-06), citing mgr.AddHealthzCheck(\"healthz\", healthz.Ping) in main.go",
+    "Finds the readiness check wired to healthz.Ping rather than cache sync (K05-07), citing mgr.AddReadyzCheck(\"readyz\", healthz.Ping) in main.go",
+    "Does NOT flag the LeaderElectionID (K05-08): it is unique and domain-qualified (widget-operator.example.com)"
+  ]
+}

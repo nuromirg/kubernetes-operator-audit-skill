@@ -1,0 +1,58 @@
+{
+  "findings": [
+    {
+      "id": "QUEUE-001",
+      "title": "maxRetries spec field has no validation markers; out-of-range values accepted",
+      "location": "api/v1alpha1/queue_types.go:15",
+      "severity": "high",
+      "scenario": "The contract states maxRetries has a bounded valid range of 0..100. The Go field carries no kubebuilder validation markers (+kubebuilder:validation:Minimum/Maximum), so the generated CRD schema (config/crd/bases/apps.example.com_queues.yaml:33-35) exposes it as a bare integer with no minimum/maximum. The API server admits any int32, including negatives and values far above 100, and the error surfaces cryptically at runtime inside the reconcile/queue logic instead of being rejected at admission.",
+      "evidence": "queue_types.go:12-15 comment admits 'Valid range is 0..100, but no kubebuilder validation markers constrain it'; CRD yaml:33-35 shows maxRetries as type integer/format int32 with no minimum/maximum (yaml:31 comment: 'No minimum/maximum: matches the unmarked type field').",
+      "confidence": "high"
+    },
+    {
+      "id": "QUEUE-002",
+      "title": "Committed CRD is stale: visibilityTimeoutSeconds present in types but missing from generated schema",
+      "location": "config/crd/bases/apps.example.com_queues.yaml:28-35",
+      "severity": "high",
+      "scenario": "QueueSpec defines VisibilityTimeoutSeconds (queue_types.go:20) but the committed CRD schema under config/crd/bases lacks it. Because structural CRDs prune unknown fields, any value a client sets for spec.visibilityTimeoutSeconds is silently dropped on write until `make manifests` is re-run and the regenerated CRD is committed. The operator reading the field always sees zero, causing silent misconfiguration with no error.",
+      "evidence": "queue_types.go:17-20 adds VisibilityTimeoutSeconds int32 json:visibilityTimeoutSeconds; CRD yaml properties (lines 28-35) list only name and maxRetries, no visibilityTimeoutSeconds. yaml:31-32 comment confirms the field 'is absent because the CRD predates it'.",
+      "confidence": "high"
+    },
+    {
+      "id": "QUEUE-003",
+      "title": "Startup Runnable force-enqueues every Queue CR, stampeding the API server on large fleets",
+      "location": "controllers/queue_controller.go:40-52",
+      "severity": "high",
+      "scenario": "SetupWithManager registers a manager.RunnableFunc that lists all Queue CRs and enqueues a GenericEvent for every one the instant the manager starts. On a large fleet this triggers thousands of concurrent reconciles at startup; each Reconcile issues a Status().Update (queue_controller.go:30), so the burst of writes 429s the API server during every rollout/restart. controller-runtime already re-lists and reconciles all existing objects on cache sync via the informer, so this manual mass-enqueue is both redundant and harmful; there is no rate limiting, backoff, or jitter.",
+      "evidence": "queue_controller.go:37-39 comment: 'force-enqueues every existing Queue the instant the manager starts... fires thousands of concurrent reconciles at once and 429s the API server during every rollout'; List at line 42, loop at lines 45-48 calling r.enqueue for every item; no MaxConcurrentReconciles / rate limiter configured on the controller (lines 54-56).",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "CRD spec field validation markers (bounded ranges)",
+      "result": "fail",
+      "note": "maxRetries lacks Minimum/Maximum markers; out-of-range values admitted (QUEUE-001)."
+    },
+    {
+      "check": "Generated CRD in sync with Go types (schema drift)",
+      "result": "fail",
+      "note": "visibilityTimeoutSeconds present in types, absent from committed CRD; pruned on write (QUEUE-002)."
+    },
+    {
+      "check": "Upgrade/startup safety (no mass reconcile stampede)",
+      "result": "fail",
+      "note": "Startup Runnable enqueues all CRs with no rate limiting; 429s API server at scale (QUEUE-003)."
+    },
+    {
+      "check": "Required-field correctness in CRD",
+      "result": "pass",
+      "note": "name and maxRetries correctly marked required (yaml:25-27); matches non-omitempty json tags."
+    },
+    {
+      "check": "Status subresource wiring",
+      "result": "pass",
+      "note": "Out of scope per FIXTURE; subresources.status present (yaml:17-18) and +kubebuilder:subresource:status marker set (types.go:29)."
+    }
+  ]
+}

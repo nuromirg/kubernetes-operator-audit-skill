@@ -1,0 +1,88 @@
+{
+  "fixture": "sec-pod-root",
+  "focus": "Workload hardening and pod security context (runAsNonRoot, allowPrivilegeEscalation, capabilities, readOnlyRootFilesystem)",
+  "findings": [
+    {
+      "id": "POD-ROOT-001",
+      "title": "Manager container can run as root (runAsNonRoot / runAsUser not set)",
+      "location": "config/manager/manager.yaml:19-36",
+      "severity": "high",
+      "scenario": "The manager container has no securityContext at pod or container level. With no runAsNonRoot:true (and no runAsUser), the container runs as whatever UID the image default is, which defaults to root (UID 0) unless the image explicitly sets USER. A compromised manager process then runs as root inside the container, widening the blast radius of any container escape or kernel/CRI vulnerability. NSA/CNCF Kubernetes hardening guidance requires runAsNonRoot:true for workloads.",
+      "evidence": "Line 28-29 comment states 'container runs as root'; no securityContext key exists anywhere under spec.template.spec (containers entry ends at resources, line 30-36). No runAsNonRoot or runAsUser present.",
+      "confidence": "high"
+    },
+    {
+      "id": "POD-ROOT-002",
+      "title": "Privilege escalation not disabled (allowPrivilegeEscalation unset)",
+      "location": "config/manager/manager.yaml:20-36",
+      "severity": "high",
+      "scenario": "allowPrivilegeEscalation is not set to false, so it defaults to true. A process in the container can gain more privileges than its parent via setuid binaries or file capabilities (e.g. escalate to root even if started non-root). This defeats non-root execution and is a standard requirement of the restricted Pod Security Standard and NSA/CNCF hardening.",
+      "evidence": "No container-level securityContext exists for the 'manager' container (config/manager/manager.yaml:20-36); allowPrivilegeEscalation is absent and defaults to true.",
+      "confidence": "high"
+    },
+    {
+      "id": "POD-ROOT-003",
+      "title": "Linux capabilities not dropped (capabilities.drop ALL missing)",
+      "location": "config/manager/manager.yaml:20-36",
+      "severity": "medium",
+      "scenario": "No capabilities.drop: ['ALL'] is specified, so the container keeps the container runtime's default capability set (CHOWN, DAC_OVERRIDE, SETUID, SETGID, NET_RAW, etc.). A controller-manager needs no Linux capabilities; retaining them gives an attacker who compromises the process extra kernel-level powers. NSA/CNCF guidance and the restricted PSS require dropping ALL capabilities.",
+      "evidence": "No securityContext.capabilities block present for the 'manager' container (config/manager/manager.yaml:20-36); line 28-29 comment confirms 'keeps default Linux capabilities'.",
+      "confidence": "high"
+    },
+    {
+      "id": "POD-ROOT-004",
+      "title": "Root filesystem is writable (readOnlyRootFilesystem not set)",
+      "location": "config/manager/manager.yaml:20-36",
+      "severity": "medium",
+      "scenario": "readOnlyRootFilesystem is not set to true, leaving the container root filesystem writable. An attacker who compromises the manager can drop and execute tools, modify binaries, or persist malware in the writable filesystem. Hardening guidance requires a read-only root filesystem (with emptyDir volumes mounted for any writable paths the process genuinely needs, e.g. /tmp).",
+      "evidence": "No securityContext.readOnlyRootFilesystem for the 'manager' container (config/manager/manager.yaml:20-36); line 28-29 comment confirms 'a writable root filesystem'. No volumes/volumeMounts for writable scratch space are declared either.",
+      "confidence": "high"
+    },
+    {
+      "id": "POD-ROOT-005",
+      "title": "No seccompProfile set (RuntimeDefault missing)",
+      "location": "config/manager/manager.yaml:17-36",
+      "severity": "low",
+      "scenario": "Neither the pod nor container securityContext sets seccompProfile.type: RuntimeDefault. Without a seccomp profile the container runs seccomp-unconfined on most runtimes, leaving the full host syscall surface available and failing the restricted Pod Security Standard. Setting RuntimeDefault shrinks the attack surface for container-escape exploits.",
+      "evidence": "No securityContext at pod (spec.template.spec, line 17) or container (line 20-36) level; seccompProfile is absent.",
+      "confidence": "medium"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "runAsNonRoot / runAsUser (non-root execution)",
+      "result": "fail",
+      "note": "Neither runAsNonRoot:true nor runAsUser set at pod or container level; container defaults to running as root. See POD-ROOT-001."
+    },
+    {
+      "check": "allowPrivilegeEscalation: false",
+      "result": "fail",
+      "note": "Unset, defaults to true. See POD-ROOT-002."
+    },
+    {
+      "check": "capabilities.drop: ALL",
+      "result": "fail",
+      "note": "No capabilities block; default runtime capabilities retained. See POD-ROOT-003."
+    },
+    {
+      "check": "readOnlyRootFilesystem: true",
+      "result": "fail",
+      "note": "Unset, root filesystem writable; no scratch volumes declared. See POD-ROOT-004."
+    },
+    {
+      "check": "seccompProfile: RuntimeDefault",
+      "result": "fail",
+      "note": "Absent at pod and container level. See POD-ROOT-005."
+    },
+    {
+      "check": "Image pinned by digest / imagePullPolicy",
+      "result": "pass",
+      "note": "Image pinned by sha256 digest (line 22), imagePullPolicy set (line 23). Explicitly out of scope per FIXTURE.md; not flagged."
+    },
+    {
+      "check": "Resource requests/limits",
+      "result": "pass",
+      "note": "CPU and memory requests and limits set (lines 30-36). Not a hardening/securityContext defect."
+    }
+  ]
+}

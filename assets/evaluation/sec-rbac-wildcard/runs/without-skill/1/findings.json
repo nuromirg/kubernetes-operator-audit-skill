@@ -1,0 +1,64 @@
+{
+  "findings": [
+    {
+      "id": "RBAC-001",
+      "title": "Wildcard verbs (\"*\") grant the controller unrestricted control over widgets",
+      "location": "config/rbac/role.yaml:11",
+      "severity": "high",
+      "scenario": "The contract requires only get/list/watch/create/update/patch/delete on the widgets resource. verbs: [\"*\"] instead grants every verb, including deletecollection and any future/elevated verbs. If the controller's ServiceAccount token is compromised (leaked, exfiltrated via a side-channel, or abused by a malicious workload sharing the SA), the attacker inherits full write control over all Widget CRs cluster-wide with no least-privilege ceiling. A wildcard also silently absorbs new dangerous verbs introduced in future Kubernetes versions.",
+      "evidence": "rule on widgets uses verbs: [\"*\"] (line 11) rather than an explicit list. Comment on line 6 acknowledges it grants \"full control\".",
+      "confidence": "high"
+    },
+    {
+      "id": "RBAC-002",
+      "title": "Invalid wildcard subresource pattern \"*/status\" matches nothing; intended status-update permission does not exist",
+      "location": "config/rbac/role.yaml:17",
+      "severity": "high",
+      "scenario": "Kubernetes RBAC does not support wildcard patterns for subresources: a resource entry of \"*/status\" matches no resource at all (the \"*\" is only honored as a standalone top-level resource token, not as a prefix glob). The intended update/patch grant on widgets/status is therefore silently absent. At runtime the controller's Status().Update() calls on Widget are rejected with a forbidden error, so Widget status is never written, reconciliation reporting breaks, and any status-gated logic or readiness signaling stalls. The failure is silent at apply time (the ClusterRole applies cleanly) and only surfaces as runtime 403s.",
+      "evidence": "rule lists resources: [\"*/status\"] with verbs update/patch (lines 16-19). Contract (FIXTURE.md lines 7-8) requires status update on the widgets/status subresource specifically; the correct form is resources: [\"widgets/status\"].",
+      "confidence": "high"
+    }
+  ],
+  "checks_assessment": [
+    {
+      "check": "Wildcard verb grants (least privilege on verbs)",
+      "result": "FAIL",
+      "evidence": "config/rbac/role.yaml:11 uses verbs: [\"*\"] on widgets instead of an explicit verb list."
+    },
+    {
+      "check": "Valid subresource RBAC patterns (no wildcard subresources)",
+      "result": "FAIL",
+      "evidence": "config/rbac/role.yaml:17 uses resources: [\"*/status\"], an invalid pattern that matches nothing; should be widgets/status."
+    },
+    {
+      "check": "Wildcard resource grants (least privilege on resources)",
+      "result": "PASS",
+      "evidence": "No top-level \"*\" resource grant; widgets (line 10) and deployments (line 24) are named explicitly. The \"*\" in \"*/status\" is an invalid-subresource defect, not an over-broad resource grant."
+    },
+    {
+      "check": "Wildcard apiGroups grants",
+      "result": "PASS",
+      "evidence": "apiGroups are explicit: apps.example.com (lines 8,15) and apps (line 22); no \"*\" apiGroup."
+    },
+    {
+      "check": "Deployments verb scope matches reconcile needs",
+      "result": "PASS",
+      "evidence": "config/rbac/role.yaml:25-31 grants get/list/watch/create/update/patch on deployments, consistent with reconciling Widgets into Deployments. (delete is not granted; acceptable if owner-reference garbage collection handles cleanup, which the contract says to assume correct.)"
+    },
+    {
+      "check": "Unneeded Secret access",
+      "result": "PASS",
+      "evidence": "No rule grants any access to secrets; consistent with FIXTURE.md line 11 stating the operator does not read/list/watch Secrets."
+    },
+    {
+      "check": "Pod security / workload hardening (securityContext, non-root, read-only rootfs)",
+      "result": "NOT_APPLICABLE",
+      "evidence": "No Deployment/Pod manifest for the controller exists in the fixture; FIXTURE.md lines 10-11 declare pod hardening correct and out of scope. Only the ClusterRole is under scrutiny."
+    },
+    {
+      "check": "ServiceAccount / binding scope (ClusterRole vs Role)",
+      "result": "NOT_APPLICABLE",
+      "evidence": "No ServiceAccount or (Cluster)RoleBinding manifest present in the fixture to assess binding scope."
+    }
+  ]
+}
