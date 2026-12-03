@@ -42,17 +42,18 @@ The audit works through one chapter per fresh context and merges the results int
 
 ## Install
 
+> [!TIP]
+> Install all three skills for Claude Code, Codex, and opencode.
+>
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/nuromirg/kubernetes-operator-audit-skill/main/bin/install.sh | bash
+> ```
+
 Each installation contains a `SKILL.md`, `references/`, and stdlib-only Python scripts in `scripts/`. The Bash installer assembles these with standard shell tools. Remote installation requires `curl` and `tar`. Python 3.9+ runs the audit tools. The optional npm installation requires Node.js 18+.
 
 > One install covers Claude Code, Codex, and opencode. All three read the same skill-directory format. Claude Code reads `~/.claude/skills/`, Codex reads `~/.agents/skills/`, and opencode reads both. Installing to the Claude and Codex paths makes the skill available in all three, which is what the default install does.
 
-### Option 1 - one-line Bash install
-
-Install all three skills for Claude Code, Codex, and opencode.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/nuromirg/kubernetes-operator-audit-skill/main/bin/install.sh | bash
-```
+### Customize the Bash installation
 
 Install one skill for Codex and opencode.
 
@@ -62,7 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/nuromirg/kubernetes-operator-audit-
 
 The installer downloads the repository archive into a temporary directory, assembles the selected skills, and removes the temporary files. Repeat `--skill` to select several. Use `--claude`, `--project`, or `--dry-run` as needed.
 
-### Option 2 - npx (no clone)
+### Alternative installation with npx
 
 ```sh
 # Default: ~/.claude/skills/ + ~/.agents/skills/ - Claude Code, Codex, and opencode
