@@ -161,7 +161,8 @@ test('streamed README installer downloads skills and preserves installs on downl
   const base = 'http://127.0.0.1:' + server.address().port;
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
   const remoteURL = 'https://raw.githubusercontent.com/nuromirg/kubernetes-operator-audit-skill/main/bin/install.sh';
-  const examples = readme.split('\n').filter(line => line.startsWith('curl -fsSL ' + remoteURL));
+  const examples = readme.split('\n').map(line => line.replace(/^> ?/, ''))
+    .filter(line => line.startsWith('curl -fsSL ' + remoteURL));
   assert.equal(examples.length, 2);
   for (const [scenario, endpoint, expectedStatus] of [
     ['all', '/archive', 0], ['single', '/archive', 0], ['missing', '/missing', 1], ['invalid', '/invalid', 1],
