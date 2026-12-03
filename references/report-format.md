@@ -1,6 +1,6 @@
 # Audit report contract
 
-For chapter passes use the partial-report scope defined in chapter-workflow.md and validate with `scripts/chapter.py validate N`. The full coverage requirement applies to the final merged report; individual workers report only their chapter's assigned controls.
+For chapter passes use the partial-report scope defined in chapter-workflow.md and validate with `scripts/chapter.py validate N`. Full coverage applies to the selected skill catalog in the final report. Design covers 54 `K*` checks, security covers 78 `S*`/`E-*` checks, and all-in-one covers all 132. Individual workers report only their chapter's assigned controls.
 
 ## Human report: audit.md
 
@@ -26,7 +26,7 @@ Severity is not confidence. `confirmed`, `probable`, `needs_validation` describe
 Top-level keys:
 
 - `scope`: `repository`, `revision`, `mode` (full/targeted), `completion` (incomplete/blocked/complete), `limitations` array.
-- `checks`: one record per catalog ID.
+- `checks`: one record per selected skill catalog ID. Use `--track design`, `--track security`, or `--track all` when validating a final report in the source checkout. Installed validators default to their bundled catalogs.
 - `findings`: array of finding objects.
 - `tests`: array of test records (may be empty for static-only audits).
 

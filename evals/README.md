@@ -1,6 +1,6 @@
 # Evaluation system
 
-This directory holds the evaluation harness for the operator-audit skill. The eval measures two things an audit must get right:
+This directory holds the evaluation harness for the operator audit skills. New combined runs use `operator-all-in-one-audit`. Committed results describe the earlier combined skill and retain their original check IDs and report contract. The eval measures two things an audit must get right:
 
 1. **Recall** - does the audit mark the seeded defects as `fail`?
 2. **False-positive discipline** - does the audit leave clean code alone (not invent defects, not demand framework features the operator legitimately omits)?
@@ -85,9 +85,9 @@ A "clean trap" fixture has an empty `expected_fail` and populates `must_not_flag
 For each fixture, a fresh executor agent runs the audit exactly as a real user would:
 
 ```text
-Audit the operator at assets/evaluation/<case-id>/ using the kubernetes-operator
-audit skill. Read SKILL.md and references/chapter-workflow.md. Run
-`python scripts/chapter.py plan`, then for each in-scope chapter run
+Audit the operator at assets/evaluation/<case-id>/ using operator-all-in-one-audit.
+Read skills/operator-all-in-one-audit/SKILL.md and references/chapter-workflow.md. Run
+`python scripts/chapter.py plan --track all`, then for each in-scope chapter run
 `python scripts/chapter.py context N` and inspect the fixture files.
 Produce audit.json at assets/evaluation/<case-id>/runs/<run-id>/audit.json
 following references/report-format.md. Validate it with

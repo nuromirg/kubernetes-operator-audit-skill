@@ -39,6 +39,10 @@ jobs:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Lint (byte-compile all scripts)
         run: task lint
 
@@ -60,5 +64,8 @@ jobs:
       - name: Validate package.json and bin script
         run: |
           node --check bin/install.js
+          bash -n bin/install.sh
           node -e "require('./package.json')"
+          bash bin/install.sh --dry-run
+          npm pack --dry-run
           echo "installer package + bin script parse clean"
