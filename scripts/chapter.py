@@ -44,7 +44,8 @@ def _sec_index(chapter):
 
 
 def check_ids(chapter, root=ROOT):
-    all_ids = report.catalog(root)
+    track = 'design' if chapter in KB_CHAPTERS else 'security'
+    all_ids = report.catalog(root, track)
     if chapter in KB_CHAPTERS:
         prefix = 'K%02d-' % _kb_index(chapter)
         return [key for key in all_ids if key.startswith(prefix)]
@@ -59,25 +60,29 @@ def check_ids(chapter, root=ROOT):
         raise ValueError('chapter must be between 1 and 16')
 
 
-def plan(root=ROOT):
+def plan(root=ROOT, track=None):
+    catalog = report.catalog(root, track)
+    selected = report.selected_tracks(root, track)
     chapters = []
-    for n in KB_CHAPTERS:
-        chapters.append({'chapter': n, 'reference': 'references/kb/ch%02d.md' % _kb_index(n),
-                         'track': 'kubebuilder', 'check_ids': check_ids(n, root)})
-    for n in SECURITY:
-        chapters.append({'chapter': n, 'reference': 'references/ch%02d.md' % _sec_index(n),
-                         'track': 'security', 'check_ids': check_ids(n, root)})
+    tracks = {}
+    if 'design' in selected:
+        tracks['kubebuilder'] = {'chapters': list(KB_CHAPTERS), 'synthesis': None}
+        for n in KB_CHAPTERS:
+            chapters.append({'chapter': n, 'reference': 'references/kb/ch%02d.md' % _kb_index(n),
+                             'track': 'kubebuilder', 'check_ids': check_ids(n, root)})
+    if 'security' in selected:
+        tracks['security'] = {'chapters': list(SECURITY), 'synthesis': 16}
+        for n in SECURITY:
+            chapters.append({'chapter': n, 'reference': 'references/ch%02d.md' % _sec_index(n),
+                             'track': 'security', 'check_ids': check_ids(n, root)})
     owned = [key for ch in chapters for key in ch['check_ids']]
-    if len(owned) != len(set(owned)) or set(owned) != set(report.catalog(root)):
+    if len(owned) != len(set(owned)) or set(owned) != set(catalog):
         raise ValueError('chapter assignment must cover the catalog exactly once')
     return {
         'chapters': chapters,
-        'tracks': {
-            'kubebuilder': {'chapters': list(KB_CHAPTERS), 'synthesis': None},
-            'security': {'chapters': list(SECURITY), 'synthesis': 16},
-        },
-        'default_order': list(KB_CHAPTERS) + list(SECURITY),
-        'parallel_after': 1,
+        'tracks': tracks,
+        'default_order': [ch['chapter'] for ch in chapters],
+        'parallel_after': 1 if 'design' in selected else 9,
     }
 
 
@@ -113,7 +118,9 @@ def validate(doc, chapter, root=ROOT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('plan', help='List chapter ownership without loading rule text')
+    plan_command = commands.add_parser('plan', help='List chapter ownership without loading rule text')
+    plan_command.add_argument('--track', choices=('design', 'security', 'all'),
+                              help='Plan only this skill; default is all installed tracks')
     for name in ('context', 'validate'):
         command = commands.add_parser(name)
         command.add_argument('chapter', type=int, choices=range(1, 17))
@@ -122,7 +129,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'plan':
-            print(json.dumps(plan(), indent=2))
+            print(json.dumps(plan(track=args.track), indent=2))
         elif args.command == 'context':
             print(context(args.chapter))
         else:

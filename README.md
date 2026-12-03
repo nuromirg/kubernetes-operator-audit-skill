@@ -1,6 +1,14 @@
 # kubernetes-operator-audit-skill
 
-A Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. The checks are split into two tracks.
+Three Kubernetes operator audit skills for Claude Code, Codex, and opencode.
+
+| Skill | Scope | Checks |
+| --- | --- | --- |
+| [`operator-design-audit`](skills/operator-design-audit/SKILL.md) | API design and implementation correctness | 54 `K*` checks |
+| [`operator-security-audit`](skills/operator-security-audit/SKILL.md) | Security and production reliability | 78 `S*`/`E-*` checks |
+| [`operator-all-in-one-audit`](skills/operator-all-in-one-audit/SKILL.md) | Both workflows with one reconciled report | All 132 checks |
+
+Each skill installs independently with its own references and runtime tools. All-in-one bundles both workflows. The [split plan](docs/skill-split-plan.md) records ownership, packaging, and migration decisions.
 
 Kubebuilder track, the API and reconciler correctness core, from the [Kubebuilder book](https://book.kubebuilder.io/) and the [Operator Framework Book](https://www.oreilly.com/library/view/the-kubernetes-operator/9781803232850/):
 
@@ -34,33 +42,36 @@ The audit works through one chapter per fresh context and merges the results int
 
 ## Install
 
-The skill is plain files: a `SKILL.md`, a `references/` directory, and stdlib-only Python scripts in `scripts/`. Installing means copying those into a skills directory the agent reads.
+Each installation contains a `SKILL.md`, `references/`, and stdlib-only Python scripts in `scripts/`. The Bash installer assembles these with standard shell tools. Remote installation requires `curl` and `tar`. Python 3.9+ runs the audit tools. The optional npm installation requires Node.js 18+.
 
 > One install covers Claude Code, Codex, and opencode. All three read the same skill-directory format. Claude Code reads `~/.claude/skills/`, Codex reads `~/.agents/skills/`, and opencode reads both. Installing to the Claude and Codex paths makes the skill available in all three, which is what the default install does.
 
-### Option 1 - git clone into the skills dir
+### Option 1 - one-line Bash install
 
-Clone straight into the directory the agent reads. The clone's folder name must be `kubernetes-operator-audit-skill` so the agent resolves the skill by that name.
+Install all three skills for Claude Code, Codex, and opencode.
 
 ```sh
-# Claude Code (and opencode):
-mkdir -p ~/.claude/skills
-git clone https://github.com/nuromirg/kubernetes-operator-audit-skill.git \
-  ~/.claude/skills/kubernetes-operator-audit-skill
-
-# Codex (and opencode):
-mkdir -p ~/.agents/skills
-git clone https://github.com/nuromirg/kubernetes-operator-audit-skill.git \
-  ~/.agents/skills/kubernetes-operator-audit-skill
+curl -fsSL https://raw.githubusercontent.com/nuromirg/kubernetes-operator-audit-skill/main/bin/install.sh | bash
 ```
 
-Update later with `git -C ~/.claude/skills/kubernetes-operator-audit-skill pull`.
+Install one skill for Codex and opencode.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nuromirg/kubernetes-operator-audit-skill/main/bin/install.sh | bash -s -- --codex --skill operator-design-audit
+```
+
+The installer downloads the repository archive into a temporary directory, assembles the selected skills, and removes the temporary files. Repeat `--skill` to select several. Use `--claude`, `--project`, or `--dry-run` as needed.
 
 ### Option 2 - npx (no clone)
 
 ```sh
 # Default: ~/.claude/skills/ + ~/.agents/skills/ - Claude Code, Codex, and opencode
 npx kubernetes-operator-audit-skill
+
+# Select one skill (repeat --skill to select several):
+npx kubernetes-operator-audit-skill --skill operator-design-audit
+npx kubernetes-operator-audit-skill --skill operator-security-audit
+npx kubernetes-operator-audit-skill --skill operator-all-in-one-audit
 
 # One tool only:
 npx kubernetes-operator-audit-skill --claude    # Claude path only
@@ -76,16 +87,19 @@ npx kubernetes-operator-audit-skill --opencode
 npx kubernetes-operator-audit-skill --dry-run
 ```
 
-Ships runtime files only (no eval fixtures).
+Installed skills contain runtime files only. The npm package retains its existing package and command name. These commands install the split skills once this checkout is published.
 
 ### Verify the install
 
 ```sh
-cd ~/.claude/skills/kubernetes-operator-audit-skill   # or ~/.agents/skills/...
-python3 scripts/validate_report.py --list-checks | head -1
+cd ~/.agents/skills/operator-design-audit
+python3 scripts/validate_report.py --list-checks
+python3 scripts/chapter.py plan
 ```
 
-Claude Code and Codex then show the skill to the agent as `kubernetes-operator-audit-skill`. opencode reads it from either directory.
+Expect 54 checks for design, 78 for security, and 132 for all-in-one. Agents discover the skills by their directory names. Design and security support automatic selection for audit requests. All-in-one preserves explicit invocation.
+
+Existing installations named `kubernetes-operator-audit-skill` remain available until removed. The root `SKILL.md` retains compatibility for workflows that read the checkout directly.
 
 ## Paths reference
 
@@ -98,7 +112,7 @@ Claude Code and Codex then show the skill to the agent as `kubernetes-operator-a
 
 ## Working from a local copy
 
-If you have cloned the repo somewhere and want to install from that checkout (or you are a contributor who also wants the eval harness), use Task or a manual copy.
+Contributors can use Task to install the three skills from the checkout. Task and the npm command use the same shell installer.
 
 ```sh
 git clone https://github.com/nuromirg/kubernetes-operator-audit-skill.git
@@ -109,32 +123,34 @@ task install            # -> ~/.claude/skills/ and ~/.agents/skills/
 task install:dry-run    # preview
 task uninstall          # remove from both
 
-# Or copy by hand:
-cp -R SKILL.md references scripts ~/.claude/skills/kubernetes-operator-audit-skill/
-cp -R SKILL.md references scripts ~/.agents/skills/kubernetes-operator-audit-skill/
 ```
 
 ## Using the skill
 
-Point the agent at an operator repository and ask for an audit. The skill:
+Point the agent at an operator repository and invoke the desired skill. For example, ask it to use `operator-design-audit` to review an operator's reconciliation and API design, `operator-security-audit` for security and production readiness, or `operator-all-in-one-audit` for both. Each workflow:
 
 1. Inventories the repo (`scripts/inventory.py`, read-only).
-2. Runs `scripts/chapter.py plan` to assign all checks to 16 chapters.
+2. Runs `scripts/chapter.py plan --track design`, `--track security`, or `--track all` to assign its checks.
 3. Audits each chapter in isolation (`chapter.py context N`), saving a partial report.
-4. Merges into a final `audit.json` validated by `scripts/validate_report.py`, plus a human `audit.md`.
+4. Merges into `audit.json` validated against its own catalog, plus a human `audit.md`.
 
 See `SKILL.md` and `references/chapter-workflow.md` for the full workflow.
 
 ### Scoping the audit
 
-By default the skill runs all checks. To run only part of it, copy one of these prompts when you invoke the skill. The agent reads the chapter map from `scripts/chapter.py plan` and audits only what you name; the final report still records every catalog ID, marking the skipped ones out of scope.
+By default each skill runs its own complete catalog. To run a subset, name the desired areas. The final report retains every ID from that skill's catalog and marks excluded checks out of scope. Chapter artifacts contain only assigned IDs. In the source checkout, select the final validator's catalog with `--track`.
+
+```sh
+python3 scripts/chapter.py plan --track design
+python3 scripts/validate_report.py --track design audit.json
+```
 
 Whole track:
 
 | Prompt                      | Covers        | Checks                      |
 | --------------------------- | ------------- | --------------------------- |
-| audit the kubebuilder track | chapters 1-8  | `K01`-`K08`                 |
-| audit the security track    | chapters 9-16 | `S01`-`S08`, `E-01`..`E-11` |
+| use operator-design-audit | chapters 1-8  | `K01`-`K08`                 |
+| use operator-security-audit | chapters 9-16 | `S01`-`S08`, `E-01`..`E-11` |
 
 Single area (kubebuilder):
 
@@ -161,7 +177,7 @@ Single area (security):
 | audit multi-tenancy isolation                     | `S06`, `E-10`         |
 | audit upgrade safety                              | `S07`, `E-11`         |
 
-You can also combine them, for example "audit finalizers and RBAC hardening".
+Use `operator-all-in-one-audit` for a mixed request such as "audit finalizers and RBAC hardening".
 
 ## Development
 
@@ -172,7 +188,7 @@ task test       # self-test suite only
 task lint       # byte-compile all scripts
 ```
 
-CI runs `task lint` and `task ci`, and parse-checks the npx installer. The eval that measures how well the skill finds seeded defects runs separately; see `evals/README.md` and `evals/validation-results.md`.
+CI runs `task lint`, `task ci`, and the deterministic eval harness. Installation tests exercise standalone bundles, Markdown links, chapter contexts, and full/targeted report validation. CI also checks npm package contents. The eval that measures defect detection runs separately. Historical results describe the earlier combined skill. See `evals/README.md` and `evals/validation-results.md`.
 
 ## License
 

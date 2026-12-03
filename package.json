@@ -1,15 +1,19 @@
 {
   "name": "kubernetes-operator-audit-skill",
   "version": "1.2.0",
-  "description": "Kubernetes operator security and production-readiness audit skill for Claude Code, Codex, and opencode. Kubebuilder and security audit tracks.",
+  "description": "Operator design, security, and all-in-one audit skills for Claude Code, Codex, and opencode.",
   "bin": {
     "kubernetes-operator-audit-skill": "bin/install.js"
   },
   "files": [
     "bin/",
     "SKILL.md",
+    "skills/",
     "references/",
-    "scripts/"
+    "scripts/inventory.py",
+    "scripts/chapter.py",
+    "scripts/validate_report.py",
+    "docs/skill-split-plan.md"
   ],
   "keywords": [
     "claude",

@@ -1,7 +1,7 @@
 version: "3"
 
 vars:
-  SKILL_NAME: kubernetes-operator-audit-skill
+  SKILL_NAMES: operator-design-audit operator-security-audit operator-all-in-one-audit
   CLAUDE_DIR: "{{.HOME}}/.claude/skills"
   CODEX_DIR: "{{.HOME}}/.agents/skills"
   PY: python3
@@ -20,9 +20,10 @@ tasks:
       - '{{.PY}} scripts/chapter.py plan > /dev/null && echo "chapter plan OK (16 chapters, partition verified)"'
 
   test:
-    desc: Run the self-test suite (scorer anti-cheat, catalog integrity, answer-key consistency)
+    desc: Run tooling self-tests and standalone skill installation tests
     cmds:
       - "{{.PY}} scripts/test_tools.py"
+      - "node --test scripts/test_install.js"
 
   ci:
     desc: What CI gates on - integrity checks then self-tests
@@ -47,18 +48,21 @@ tasks:
       - '{{.PY}} -m py_compile scripts/*.py && echo "scripts compile clean"'
 
   install:
-    desc: Install the runtime skill for Claude Code, Codex, and opencode (~/.claude/skills + ~/.agents/skills)
+    desc: Install all three runtime skills for Claude Code, Codex, and opencode
     deps: [check]
     cmds:
       - |
         set -e
-        STAGE="$(mktemp -d)"
-        trap 'rm -rf "$STAGE"' EXIT
-        rsync -a --exclude='__pycache__/' --exclude='*.pyc' SKILL.md references scripts "$STAGE/"
+        AUDIT_STAGE="$(mktemp -d)"
+        trap 'rm -rf "$AUDIT_STAGE"' EXIT
+        AUDIT_INSTALLER="$PWD/bin/install.sh"
+        (cd "$AUDIT_STAGE" && bash "$AUDIT_INSTALLER" --project --codex)
         for root in '{{.CLAUDE_DIR}}' '{{.CODEX_DIR}}'; do
-          mkdir -p "$root/{{.SKILL_NAME}}"
-          rsync -a --delete "$STAGE/" "$root/{{.SKILL_NAME}}/"
-          echo "installed {{.SKILL_NAME}} -> $root/{{.SKILL_NAME}}"
+          for name in {{.SKILL_NAMES}}; do
+            mkdir -p "$root/$name"
+            rsync -a --delete "$AUDIT_STAGE/.agents/skills/$name/" "$root/$name/"
+            echo "installed $name -> $root/$name"
+          done
         done
 
   install:dry-run:
@@ -66,32 +70,37 @@ tasks:
     cmds:
       - |
         set -e
-        STAGE="$(mktemp -d)"
-        trap 'rm -rf "$STAGE"' EXIT
-        rsync -a --exclude='__pycache__/' --exclude='*.pyc' SKILL.md references scripts "$STAGE/"
+        AUDIT_STAGE="$(mktemp -d)"
+        trap 'rm -rf "$AUDIT_STAGE"' EXIT
+        AUDIT_INSTALLER="$PWD/bin/install.sh"
+        (cd "$AUDIT_STAGE" && bash "$AUDIT_INSTALLER" --project --codex)
         for root in '{{.CLAUDE_DIR}}' '{{.CODEX_DIR}}'; do
-          echo "# $root/{{.SKILL_NAME}}"
-          rsync -a --delete --dry-run --itemize-changes "$STAGE/" "$root/{{.SKILL_NAME}}/"
+          for name in {{.SKILL_NAMES}}; do
+            echo "# $root/$name"
+            rsync -a --delete --dry-run --itemize-changes "$AUDIT_STAGE/.agents/skills/$name/" "$root/$name/"
+          done
         done
 
   uninstall:
-    desc: Remove the installed skill from the Claude and Codex skills dirs
+    desc: Remove the three skills and legacy combined skill from Claude and Codex skills dirs
     cmds:
       - |
         for root in '{{.CLAUDE_DIR}}' '{{.CODEX_DIR}}'; do
-          rm -rf "$root/{{.SKILL_NAME}}"
-          echo "removed $root/{{.SKILL_NAME}}"
+          for name in {{.SKILL_NAMES}} kubernetes-operator-audit-skill; do
+            rm -rf "$root/$name"
+            echo "removed $root/$name"
+          done
         done
 
   checks:list:
     desc: Print the full 132-ID check catalog as JSON
     cmds:
-      - "{{.PY}} scripts/validate_report.py --list-checks"
+      - "{{.PY}} scripts/validate_report.py --list-checks {{.CLI_ARGS}}"
 
   plan:
     desc: Print the chapter plan (chapter -> track -> check IDs)
     cmds:
-      - "{{.PY}} scripts/chapter.py plan"
+      - "{{.PY}} scripts/chapter.py plan {{.CLI_ARGS}}"
 
   inventory:
     desc: "Read-only file inventory of an operator repo. Usage: task inventory -- /abs/path/to/operator"

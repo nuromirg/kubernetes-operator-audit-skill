@@ -55,6 +55,19 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(owned), len(set(owned)), 'an ID is owned by two chapters')
         self.assertEqual(set(owned), set(report.catalog()))
 
+    def test_standalone_catalogs_partition_combined_audit(self):
+        design = report.catalog(track='design')
+        security = report.catalog(track='security')
+        self.assertEqual(len(design), 54)
+        self.assertEqual(len(security), 78)
+        self.assertFalse(set(design) & set(security))
+        self.assertEqual(set(design + security), set(report.catalog(track='all')))
+        for track, ids in (('design', design), ('security', security)):
+            plan = chapter.plan(track=track)
+            owned = [key for ch in plan['chapters'] for key in ch['check_ids']]
+            self.assertEqual(set(owned), set(ids))
+            self.assertEqual(report.validate(full_report(catalog=ids), ids), [])
+
 
 class ScorerTests(unittest.TestCase):
     def setUp(self):

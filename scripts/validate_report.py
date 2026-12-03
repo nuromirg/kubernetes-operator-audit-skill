@@ -11,13 +11,37 @@ ID = re.compile(r'(?m)^#{2,4}\s+(S\d{2}-\d{2}|E-\d{2}|K\d{2}-\d{2})\b')
 STATES = ('pass', 'fail', 'unknown', 'not_applicable')
 
 
-def catalog(root=ROOT):
+def available_tracks(root=ROOT):
     refs = Path(root) / 'references'
-    files = (
-        [refs / ('ch%02d.md' % n) for n in range(1, 9)]
-        + [refs / 'extended-checks.md']
-        + [refs / 'kb' / ('ch%02d.md' % n) for n in range(1, 9)]
-    )
+    tracks = []
+    if (refs / 'kb').exists():
+        tracks.append('design')
+    if any((refs / ('ch%02d.md' % n)).exists() for n in range(1, 9)) or (refs / 'extended-checks.md').exists():
+        tracks.append('security')
+    if not tracks:
+        raise ValueError('no audit tracks found in ' + str(refs))
+    return tracks
+
+
+def selected_tracks(root=ROOT, track=None):
+    available = available_tracks(root)
+    if track is None:
+        return available
+    selected = ['design', 'security'] if track == 'all' else [track]
+    if not set(selected) <= set(available):
+        raise ValueError('requested audit track is unavailable: ' + str(track))
+    return selected
+
+
+def catalog(root=ROOT, track=None):
+    refs = Path(root) / 'references'
+    selected = selected_tracks(root, track)
+    files = []
+    if 'security' in selected:
+        files.extend(refs / ('ch%02d.md' % n) for n in range(1, 9))
+        files.append(refs / 'extended-checks.md')
+    if 'design' in selected:
+        files.extend(refs / 'kb' / ('ch%02d.md' % n) for n in range(1, 9))
     ids = []
     for path in files:
         text = path.read_text(encoding='utf-8')
@@ -196,9 +220,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('report', nargs='?')
     p.add_argument('--list-checks', action='store_true')
+    p.add_argument('--track', choices=('design', 'security', 'all'),
+                   help='Validate only this skill catalog; default is all installed tracks')
     args = p.parse_args()
     try:
-        ids = catalog()
+        ids = catalog(track=args.track)
         if args.list_checks:
             print(json.dumps({'count': len(ids), 'ids': ids}, indent=2))
             return 0

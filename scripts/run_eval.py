@@ -53,7 +53,7 @@ def packet(case_id, condition, repeat):
     """The task packet an executor agent runs for one slot."""
     audit_out = slot(case_id, condition, repeat) / "audit.json"
     skill_line = (
-        "Use the kubernetes-operator audit skill (read SKILL.md and "
+        "Use operator-all-in-one-audit (read skills/operator-all-in-one-audit/SKILL.md and "
         "references/chapter-workflow.md)."
         if condition == "with-skill"
         else "Do NOT use any audit skill or checklist. Audit from your own judgment."
